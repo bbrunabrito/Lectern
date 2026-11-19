@@ -1,0 +1,54 @@
+{
+  "name": "lectern",
+  "productName": "Lectern",
+  "version": "1.0.0",
+  "description": "Turn Telegram channels and Google Drive folders into a clean, distraction-free course player.",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "dist": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "app.lectern.desktop",
+    "productName": "Lectern",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  },
+  "dependencies": {
+    "big-integer": "^1.6.52",
+    "telegram": "^2.26.22"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "^26.18.0"
+  },
+  "keywords": [
+    "electron",
+    "telegram",
+    "google-drive",
+    "video-player",
+    "courses",
+    "e-learning",
+    "desktop"
+  ]
+}

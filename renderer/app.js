@@ -1,0 +1,932 @@
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const enc = encodeURIComponent;
+// Images that fail to load (no avatar/thumbnail) are removed; inline handlers are blocked by the CSP.
+document.addEventListener('error', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.remove(); }, true);
+
+const state = {
+  base: '', settings: {}, courses: [], progress: {}, last: null, me: null, drive: null,
+  query: '', tab: 'all',
+  view: null, // {type:'home'|'courses'|'progress'} | {type:'course', ...} | {type:'drive', ...}
+};
+
+// ---------- i18n (strings live in i18n.js)
+let LANG = 'en';
+const t = (key, vars) => translate(LANG, key, vars);
+
+// Fills every element marked with data-i18n* in the static HTML.
+function applyStatic() {
+  document.documentElement.lang = LANG;
+  $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  $$('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
+  $$('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+  $$('[data-i18n-html]').forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml, { link: '<a href="#" data-ext="https://my.telegram.org/apps">my.telegram.org/apps</a>' });
+  });
+  bindExternalLinks(document);
+  $$('.lang-select').forEach((s) => {
+    s.innerHTML = Object.entries(LANGS).map(([k, name]) => `<option value="${k}">${name}</option>`).join('');
+    s.value = LANG;
+  });
+  if (state.me) $('#meName').textContent = (state.me.name || '').split(' ')[0] || t('menu.account');
+}
+
+async function setLang(lang) {
+  LANG = lang;
+  state.settings = await api.setSettings({ lang });
+  applyStatic();
+  // Redraw whatever is on screen in the new language.
+  const v = state.view;
+  if (!v) return;
+  if (v.type === 'course') {
+    renderChrome();
+    // The page is rebuilt; the lesson resumes from the saved position.
+    const cur = v.current; const wasPlaying = !!(video && !video.paused);
+    saveNow();
+    v.modules = modulesOf(v.lessons);
+    renderCourse(); if (cur != null) playLesson(cur, wasPlaying);
+  } else if (v.type === 'drive') { renderChrome(); renderDrive(); renderDriveList(); }
+  else renderPage();
+  renderPromo();
+}
+document.addEventListener('change', (e) => { if (e.target.classList.contains('lang-select')) setLang(e.target.value); });
+
+function bindExternalLinks(root) {
+  $$('[data-ext]', root).forEach((a) => a.onclick = (e) => { e.preventDefault(); api.openExternal(a.dataset.ext); });
+}
+
+// ---------- icons
+const I = {
+  chevR: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  chevD: '<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path class="play" d="M8 5.5v13l11-6.5z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" style="stroke-width:3"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" style="fill:currentColor;stroke:none"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" style="stroke-width:2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  prev: '<svg viewBox="0 0 24 24"><path d="M18 6 9 12l9 6zM6 6v12"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" style="width:44px;height:44px;stroke-width:1.4"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+};
+const BAR_COLORS = ['var(--ok)', 'var(--purple)', 'var(--accent)', 'var(--orange)'];
+
+// ---------- helpers
+function toast(msg, ms = 3500) {
+  const el = $('#toast'); el.textContent = msg; el.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+function fmtDur(s) {
+  s = Math.round(s || 0); if (!s) return '';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}h${String(m).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`;
+}
+function fmtTotal(s) {
+  if (!s) return '';
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h}h${m ? ' ' + m + 'min' : ''}` : `${m}min`;
+}
+function fmtSize(b) {
+  if (!b) return '';
+  if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(b >= 104857600 ? 0 : 1) + ' MB';
+  return Math.max(1, Math.round(b / 1024)) + ' KB';
+}
+function fmtDay(ts) { return ts ? new Date(ts).toLocaleDateString(LANG, { day: '2-digit', month: 'short' }).replace('.', '') : ''; }
+function colorFor(str) {
+  let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `linear-gradient(135deg, hsl(${h} 60% 34%), hsl(${(h + 40) % 360} 65% 22%))`;
+}
+function initials(s) { return (String(s).trim()[0] || '?').toUpperCase(); }
+function show(id) {
+  $$('#screen-setup,#screen-login,#screen-main').forEach((e) => e.classList.toggle('hidden', e.id !== id));
+  $('#authLang').classList.toggle('hidden', id === 'screen-main');
+}
+
+// Cleaner titles: no "By @channel", mentions or trailing emojis; course names without tags like "#A001".
+function nice(s0) {
+  const s = String(s0 || '')
+    .replace(/\s+[-–—|]\s+[^-–—|]*@[\w.]+[^-–—|]*$/, '') // "… - Catalog on Telegram @channel"
+    .replace(/\s*[-–—|·:]*\s*\bby\s+@\S+.*$/i, '')
+    .replace(/(^|\s)@[\w.]+/g, ' ')
+    .replace(/[\s\p{Extended_Pictographic}️‍]+$/u, '')
+    .replace(/\s{2,}/g, ' ').trim();
+  return s || String(s0 || '');
+}
+function courseTitle(c) { return nice(String(c.title || '').replace(/^(?:#+\s*[\p{L}\p{N}]{0,5}\s+)+/u, '')) || c.title; }
+function coverImg(c, size = 'A') { return c.source === 'drive' ? '' : `<img alt="" loading="lazy" src="${state.base}/${size}/${enc(c.id)}">`; }
+
+// progress of a course
+function courseProgress(c) {
+  const p = state.progress[c.id] || {};
+  const vals = Object.values(p);
+  const done = vals.filter((x) => x.done).length;
+  const total = c.count || 0;
+  const lastAt = vals.reduce((m, x) => Math.max(m, x.updated || 0), 0);
+  return { done, total, pct: total ? Math.min(100, Math.round((done / total) * 100)) : 0, started: vals.length > 0, lastAt };
+}
+
+// Groups lessons into modules (index sections / Drive subfolders), in order of appearance.
+function modulesOf(lessons) {
+  const map = new Map();
+  for (const l of lessons) {
+    // Drive course packs have a category (e.g. "Courses") above the module.
+    const key = (l.cat ? l.cat + ' › ' : '') + (l.section || '');
+    if (!map.has(key)) map.set(key, { key, section: l.section || '', cat: l.cat || '', lessons: [] });
+    map.get(key).lessons.push(l);
+  }
+  const mods = [...map.values()];
+  const named = mods.filter((m) => m.section).length;
+  mods.forEach((m, i) => {
+    const mm = /^\s*(?:m[óo]dul[eo]\s*)?(\d{1,3})(?!\d)(?![.,]\d)\s*[-–—.|｜:)]*\s*(.*)$/i.exec(m.section);
+    m.num = mm ? String(Number(mm[1])) : String(i + 1);
+    m.title = m.section ? nice(mm && mm[2] ? mm[2] : m.section) : (named ? t('mod.other') : t('mod.lessons'));
+    m.duration = m.lessons.reduce((s, l) => s + (l.duration || 0), 0);
+  });
+  return mods;
+}
+
+// ---------- Telegram sign-in flow
+async function boot() {
+  const st = await api.state();
+  state.base = st.base; state.settings = st.settings;
+  LANG = st.settings.lang || 'en';
+  applyStatic();
+  $('#optGroups').checked = !!st.settings.includeGroups;
+  if (!st.hasCredentials) return show('screen-setup');
+  const ok = await api.init();
+  if (ok) return enterApp();
+  startLogin();
+}
+
+function startLogin() { show('screen-login'); paneLogin('loginPhone'); api.login(); }
+function paneLogin(id) {
+  ['loginPhone', 'loginCode', 'loginPassword', 'loginWait'].forEach((p) => $('#' + p).classList.toggle('hidden', p !== id));
+  const inp = $('#' + id + ' input'); if (inp) setTimeout(() => inp.focus(), 50);
+}
+
+api.onEvent((ev) => {
+  if (ev.type === 'login-ask') {
+    if (ev.kind === 'phone') paneLogin('loginPhone');
+    if (ev.kind === 'code') paneLogin('loginCode');
+    if (ev.kind === 'password') { $('#pwHint').textContent = ev.hint ? t('login.hint', { hint: ev.hint }) : ''; paneLogin('loginPassword'); }
+  } else if (ev.type === 'login-error') {
+    $('#loginErr').textContent = loginError(ev.message);
+  } else if (ev.type === 'login-failed') {
+    $('#loginErr').textContent = loginError(ev.message); paneLogin('loginPhone'); api.login();
+  } else if (ev.type === 'login-done') {
+    enterApp();
+  } else if (ev.type === 'course-index') {
+    const c = state.courses.find((x) => x.id === ev.id);
+    if (c && ev.ok != null) c.index = ev.ok;
+    state.scan = ev.pending > 0 ? { done: ev.done, total: ev.total } : null;
+    renderSoon();
+  } else if (ev.type === 'drive-disconnected') {
+    toast(t('drive.expired'), 8000);
+  } else if (ev.type === 'course-count') {
+    const c = state.courses.find((x) => x.id === ev.id);
+    if (c) { c.count = ev.count; renderSoon(); }
+  } else if (ev.type === 'drive-progress') {
+    // Reading Drive folders: show how many folders/videos were found so far.
+    const el = $('#loadNote');
+    if (el && state.view && state.view.type === 'course' && state.view.course.id === ev.courseId) {
+      el.innerHTML = '<span class="spinner"></span>' + esc(t('drive.readingN', { folders: ev.folders, videos: ev.videos }));
+    }
+  } else if (ev.type === 'course-updated') {
+    const c = state.courses.find((x) => x.id === ev.courseId); if (c) c.count = ev.count;
+    if (state.view && state.view.type === 'course' && state.view.course.id === ev.courseId) refreshLessonsQuiet();
+  } else if (ev.type === 'download-progress') {
+    toast(t('toast.downloading', { p: Math.round(ev.pct * 100) }), 1500);
+  }
+});
+
+// Batches many events in a row into a single redraw of the lists.
+function renderSoon() {
+  clearTimeout(renderSoon._t);
+  renderSoon._t = setTimeout(() => {
+    if (state.view && ['home', 'courses', 'progress'].includes(state.view.type)) renderPage();
+    else renderRail();
+  }, 150);
+}
+
+function loginError(m) {
+  m = String(m || '');
+  if (/PHONE_NUMBER_INVALID/.test(m)) return t('err.phoneInvalid');
+  if (/PHONE_CODE_INVALID/.test(m)) return t('err.codeInvalid');
+  if (/PHONE_CODE_EXPIRED/.test(m)) return t('err.codeExpired');
+  if (/PASSWORD_HASH_INVALID/.test(m)) return t('err.password');
+  if (/API_ID_INVALID/.test(m)) return t('err.apiId');
+  if (/FLOOD/.test(m)) return t('err.flood');
+  return m;
+}
+
+$('#btnSaveCreds').onclick = async () => {
+  $('#setupErr').textContent = '';
+  try {
+    await api.saveCredentials($('#apiId').value, $('#apiHash').value);
+    await api.init();
+    startLogin();
+  } catch (e) { $('#setupErr').textContent = e.message; }
+};
+$('#btnResetCreds').onclick = () => show('screen-setup');
+$$('[data-submit]').forEach((b) => b.onclick = () => {
+  const kind = b.dataset.submit;
+  const el = $(kind === 'phone' ? '#phone' : kind === 'code' ? '#code' : '#password');
+  $('#loginErr').textContent = '';
+  api.submit(kind, el.value.trim());
+  el.value = '';
+  paneLogin('loginWait');
+});
+$$('#screen-login input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.closest('.pane').querySelector('[data-submit]').click(); }));
+
+// ---------- main app
+async function enterApp() {
+  show('screen-main');
+  api.me().then((m) => {
+    state.me = m;
+    $('#meName').textContent = (m.name || '').split(' ')[0] || t('menu.account');
+    $('#meAv').textContent = initials(m.name || '?');
+    $('#meFull').textContent = m.name + (m.username ? ` (@${m.username})` : '');
+    if (state.view && state.view.type === 'home') renderPage();
+  }).catch(() => {});
+  refreshDriveStatus();
+  await loadCourses();
+}
+
+async function refreshDriveStatus() {
+  try { state.drive = await api.driveStatus(); } catch { state.drive = null; }
+  renderPromo();
+}
+
+async function loadCourses() {
+  go(state.view && ['courses', 'progress'].includes(state.view.type) ? state.view.type : 'home');
+  $('#content').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  try {
+    const [courses, prog] = await Promise.all([api.listCourses(), api.getProgress()]);
+    state.courses = courses; state.progress = prog.progress; state.last = prog.last;
+    const pending = courses.filter((c) => c.index == null).length;
+    state.scan = pending ? { done: 0, total: pending } : null;
+  } catch (e) { toast(t('err.loadChannels', { msg: e.message }), 6000); }
+  renderPage();
+}
+
+function visibleCourses() {
+  // Only channels with a course index message (plus Drive folders).
+  return state.courses.filter((c) => c.index === true && c.count !== 0);
+}
+function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q || courseTitle(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q); }
+
+// ---------- navigation
+const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive' };
+// Leaving the course page turns the player off (otherwise it keeps playing hidden).
+function stopPlayer() {
+  saveNow();
+  if (!video) return;
+  try { video.pause(); video.removeAttribute('src'); video.load(); } catch {}
+  video = null;
+}
+
+function go(page, opts = {}) {
+  stopPlayer();
+  $('#userMenu').classList.add('hidden');
+  if (page === 'drive') return openDrive();
+  state.view = { type: page };
+  if (!opts.keepQuery) { state.query = ''; $('#search').value = ''; }
+  renderPage();
+}
+
+function renderChrome() {
+  const v = state.view ? state.view.type : 'home';
+  $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === (v === 'course' ? 'courses' : v)));
+  $('#pageTitle').textContent = v === 'course' ? courseTitle(state.view.course) : (TITLE_KEYS[v] ? t(TITLE_KEYS[v]) : 'Lectern');
+  $('#search').placeholder = v === 'course' ? t('top.searchLesson') : t('top.searchCourse');
+  $('.body').classList.toggle('no-rail', v === 'course');
+  renderRail();
+}
+
+function renderPage() {
+  const v = state.view && state.view.type;
+  renderChrome();
+  if (v === 'home') renderHome();
+  else if (v === 'courses') renderCourses();
+  else if (v === 'progress') renderProgress();
+}
+
+$$('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); });
+$('#search').oninput = (e) => {
+  state.query = e.target.value;
+  const v = state.view && state.view.type;
+  if (v === 'course') renderOutline();
+  else if (v === 'home' && state.query) { state.view = { type: 'courses' }; state.tab = 'all'; renderPage(); }
+  else if (v === 'courses' || v === 'home') renderPage();
+};
+$('#btnUser').onclick = (e) => { e.stopPropagation(); $('#userMenu').classList.toggle('hidden'); };
+document.addEventListener('click', (e) => { if (!e.target.closest('.menuwrap')) $('#userMenu').classList.add('hidden'); });
+$('#optGroups').onchange = async (e) => { state.settings = await api.setSettings({ includeGroups: e.target.checked }); loadCourses(); };
+$('#btnReload').onclick = () => loadCourses();
+const logout = async (e) => { e.preventDefault(); if (confirm(t('confirm.logout'))) { await api.logout(); location.reload(); } };
+$('#btnLogout').onclick = logout; $('#btnLogout2').onclick = logout;
+
+function renderPromo() {
+  const el = $('#navPromo'); if (!el) return;
+  const d = state.drive;
+  if (d && d.connected) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="promo"><b>${t('promo.title')}</b><p>${esc(t('promo.text'))}</p><button class="btn primary small" data-go="drive">${esc(t('promo.btn'))}</button></div>`;
+  $('[data-go]', el).onclick = () => go('drive');
+}
+
+// ---------- right panel: week, numbers and courses in progress
+function activity() {
+  const days = new Set(); let lessonsDone = 0; let secs = 0;
+  for (const c of Object.values(state.progress)) {
+    for (const p of Object.values(c)) {
+      if (p.updated) days.add(new Date(p.updated).toDateString());
+      if (p.done) lessonsDone++;
+      secs += p.done ? (p.dur || 0) : (p.pos || 0);
+    }
+  }
+  return { days, lessonsDone, secs };
+}
+
+function inProgress() {
+  return visibleCourses().map((c) => ({ c, p: courseProgress(c) }))
+    .filter((x) => x.p.started && x.p.pct < 100)
+    .sort((a, b) => b.p.lastAt - a.p.lastAt);
+}
+
+function renderRail() {
+  const rail = $('#rail'); if (!rail) return;
+  if (state.view && state.view.type === 'course') { rail.innerHTML = ''; return; }
+  const act = activity();
+  const now = new Date(); const start = new Date(now); start.setDate(now.getDate() - now.getDay());
+  const dayName = new Intl.DateTimeFormat(LANG, { weekday: 'short' });
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    const today = d.toDateString() === now.toDateString();
+    const n = dayName.format(d).replace('.', '').slice(0, 3).toUpperCase();
+    return `<div class="d ${today ? 'today' : ''} ${act.days.has(d.toDateString()) ? 'on' : ''}">${esc(n)}<b>${d.getDate()}</b><span class="dot"></span></div>`;
+  }).join('');
+  const m0 = now.toLocaleDateString(LANG, { month: 'long', year: 'numeric' }); const month = m0[0].toUpperCase() + m0.slice(1);
+  const prog = inProgress();
+  rail.innerHTML = `
+    <div class="rail-sec"><div class="head"><h3>${esc(month)}</h3></div><div class="rbox week">${week}</div></div>
+    <div class="rail-sec"><div class="head"><h3>${esc(t('rail.numbers'))}</h3></div>
+      <div class="stats"><div class="stat"><b>${act.lessonsDone}</b><span>${esc(t('rail.lessonsWatched'))}</span></div><div class="stat"><b>${Math.round(act.secs / 3600)}h</b><span>${esc(t('rail.studyHours'))}</span></div><div class="stat"><b>${prog.length}</b><span>${esc(t('rail.inProgressN'))}</span></div></div></div>
+    <div class="rail-sec"><div class="head"><h3>${esc(t('rail.inProgress'))}</h3><a data-go="progress">${esc(t('rail.seeAll'))} ${I.chevR}</a></div>
+      <div class="rbox lp">${prog.slice(0, 5).map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span>${p.pct}%</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 3)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('') || `<p class="muted tiny" style="margin:0">${esc(t('rail.empty'))}</p>`}</div></div>`;
+  $$('#rail [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
+  $$('#rail [data-go]').forEach((el) => el.onclick = () => go(el.dataset.go));
+}
+
+// ---------- cards
+function courseCard(c) {
+  const p = courseProgress(c);
+  const m = c.meta || {};
+  const desc = [
+    c.source === 'drive' ? 'Google Drive' : '',
+    m.modules ? t('card.modules', { n: m.modules }) : '',
+    c.count != null ? t('card.lessons', { n: c.count }) : t('card.counting'),
+    fmtTotal(m.duration),
+  ].filter(Boolean).join(' · ');
+  const status = p.pct === 100 ? t('status.done') : p.started ? t('status.doing') : t('status.new');
+  return `<div class="ccard" data-id="${esc(c.id)}">
+    <div class="cover" style="background:${colorFor(c.title)}">${c.source === 'drive' ? I.folder : esc(initials(courseTitle(c)))}${coverImg(c)}
+      ${c.count != null ? `<span class="pill ${p.pct === 100 ? '' : 'accent'}">${p.pct}%</span>` : ''}
+      <div class="when">${p.lastAt ? `${esc(t('card.lastAccess'))}<b>${fmtDay(p.lastAt)}</b>` : esc(t('card.notStarted'))}</div></div>
+    <div class="info">
+      <div class="row1"><h3>${esc(courseTitle(c))}</h3></div>
+      <p>${esc(desc)}</p>
+      <div class="foot"><span class="tag ${p.pct === 100 ? 'ok' : p.started ? 'doing' : ''}">${esc(status)}</span><span class="arrow-btn">${I.arrow}</span></div>
+    </div></div>`;
+}
+
+function resumeCard(c, p) {
+  return `<div class="rcard" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
+    <div class="top"><span class="pill">${c.source === 'drive' ? 'Drive' : 'Telegram'}</span><span class="pill accent">${p.pct}%</span></div>
+    <div class="bottom"><b>${esc(courseTitle(c))}</b><small>${esc(t('resume.done', { done: p.done, total: p.total }))}</small><div class="thin"><i style="width:${p.pct}%"></i></div></div></div>`;
+}
+
+function scanNote() {
+  return state.scan ? `<div class="scan-note"><span class="spinner"></span>${esc(t('scan', { done: state.scan.done, total: state.scan.total }))}</div>` : '';
+}
+function bindCards(root = $('#content')) {
+  $$('.ccard, .rcard', root).forEach((el) => el.onclick = () => openCourse(el.dataset.id));
+}
+
+// ---------- Home
+function renderHome() {
+  const list = visibleCourses();
+  const prog = inProgress();
+  const first = state.me && state.me.name ? state.me.name.split(' ')[0] : '';
+  let html = `<div class="hello"><h2>${esc(first ? t('home.helloName', { name: first }) : t('home.hello'))}</h2><span class="muted">${esc(prog.length ? t('home.continueSub') : t('home.startSub'))}</span></div>`;
+  if (prog.length) {
+    html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.continue'))}</h2></div><div class="resume-row">${prog.slice(0, 3).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
+  }
+  const recent = (prog.length ? prog.map((x) => x.c) : []).concat(list.filter((c) => !courseProgress(c).started)).slice(0, 6);
+  html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
+  html += recent.length ? `<div class="cgrid">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
+  html += '</div>';
+  $('#content').innerHTML = html;
+  bindCards();
+  $$('#content [data-go]').forEach((a) => a.onclick = () => go(a.dataset.go));
+}
+
+function emptyCourses() { return `<div class="empty">${t('empty.courses')}</div>`; }
+
+// ---------- My courses
+const TABS = [
+  ['all', 'tab.all', () => true],
+  ['doing', 'tab.doing', (c, p) => p.started && p.pct < 100],
+  ['new', 'tab.new', (c, p) => !p.started],
+  ['done', 'tab.done', (c, p) => p.pct === 100],
+  ['tg', null, (c) => c.source !== 'drive'],
+  ['drive', null, (c) => c.source === 'drive'],
+];
+const tabLabel = (k, key) => (key ? t(key) : k === 'tg' ? 'Telegram' : 'Google Drive');
+function renderCourses() {
+  const all = visibleCourses().filter(matchesQuery).map((c) => ({ c, p: courseProgress(c) }));
+  const tab = TABS.find((x) => x[0] === state.tab) || TABS[0];
+  const list = all.filter(({ c, p }) => tab[2](c, p))
+    .sort((a, b) => (b.p.lastAt - a.p.lastAt) || courseTitle(a.c).localeCompare(courseTitle(b.c), LANG));
+  let html = `<div class="tabs-line">${TABS.map(([k, key, f]) => `<span class="t ${k === tab[0] ? 'on' : ''}" data-tab="${k}">${esc(tabLabel(k, key))}<small>${all.filter(({ c, p }) => f(c, p)).length}</small></span>`).join('')}</div>${scanNote()}`;
+  html += list.length ? `<div class="cgrid">${list.map(({ c }) => courseCard(c)).join('')}</div>` : (state.query ? `<div class="empty">${esc(t('courses.noMatch'))}</div>` : state.scan ? '' : emptyCourses());
+  $('#content').innerHTML = html;
+  $$('#content [data-tab]').forEach((el) => el.onclick = () => { state.tab = el.dataset.tab; renderCourses(); });
+  bindCards();
+}
+
+// ---------- Progress
+function renderProgress() {
+  const act = activity();
+  const started = visibleCourses().map((c) => ({ c, p: courseProgress(c) })).filter((x) => x.p.started).sort((a, b) => b.p.lastAt - a.p.lastAt);
+  let html = `<div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:30px">
+    <div class="stat"><b>${act.lessonsDone}</b><span>${esc(t('prog.lessonsDone'))}</span></div>
+    <div class="stat"><b>${Math.round(act.secs / 3600)}h</b><span>${esc(t('prog.hours'))}</span></div>
+    <div class="stat"><b>${started.filter((x) => x.p.pct < 100).length}</b><span>${esc(t('prog.coursesDoing'))}</span></div>
+    <div class="stat"><b>${started.filter((x) => x.p.pct === 100).length}</b><span>${esc(t('prog.coursesDone'))}</span></div></div>`;
+  html += `<div class="sec-head"><h2>${esc(t('prog.byCourse'))}</h2></div>`;
+  html += started.length ? `<div class="rbox lp">${started.map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span>${p.done}/${p.total} · ${p.pct}%</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 2)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('')}</div>`
+    : `<div class="empty">${esc(t('prog.empty'))}</div>`;
+  $('#content').innerHTML = html;
+  $$('#content [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
+}
+
+// ---------- Google Drive (folders become courses)
+const ROOT_KEYS = { root: 'drive.root', shared: 'drive.shared', drives: 'drive.drives' };
+
+async function openDrive() {
+  stopPlayer();
+  state.view = { type: 'drive', root: 'root', trail: [], items: null, status: null };
+  renderChrome();
+  await refreshDrive();
+}
+
+async function refreshDrive() {
+  const v = state.view; if (!v || v.type !== 'drive') return;
+  try { v.status = await api.driveStatus(); } catch (e) { toast(e.message, 5000); return; }
+  state.drive = v.status; renderPromo();
+  renderDrive();
+  if (v.status.connected) loadDriveFolder();
+}
+
+function driveWhere() { const v = state.view; return v.trail.length ? v.trail[v.trail.length - 1].id : v.root; }
+
+async function loadDriveFolder() {
+  const v = state.view; const where = driveWhere();
+  v.items = null; v.error = null; renderDriveList();
+  try {
+    const items = await api.driveBrowse(where);
+    if (state.view !== v || driveWhere() !== where) return;
+    v.items = items;
+  } catch (e) { v.items = []; v.error = e.message; }
+  renderDriveList();
+}
+
+function renderDrive() {
+  const v = state.view; const st = v.status; if (!st) return;
+  const link = (url, text) => `<a href="#" data-ext="${url}">${text}</a>`;
+  let html = `<div class="mhead"><div class="av drive-av">▲</div><div><h1>Google Drive</h1><div class="sub">${esc(t('drive.sub'))}</div></div></div>`;
+  if (!st.hasCredentials) {
+    html += `<div class="card dset"><h2>${esc(t('drive.step1'))}</h2>
+      <ol class="steps">
+        <li>${t('drive.s1', { console: link('https://console.cloud.google.com/projectcreate', 'Google Cloud Console') })}</li>
+        <li>${t('drive.s2', { api: link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API') })}</li>
+        <li>${t('drive.s3', { auth: link('https://console.cloud.google.com/auth/overview', 'Google Auth Platform') })}</li>
+        <li>${t('drive.s4', { clients: link('https://console.cloud.google.com/auth/clients', esc(t('drive.clients'))) })}</li>
+      </ol>
+      <p class="muted tiny">${t('drive.tip')}</p>
+      <label>Client ID<input id="gId" placeholder="123…apps.googleusercontent.com" autocomplete="off"></label>
+      <label>Client secret<input id="gSecret" type="password" placeholder="GOCSPX-…" autocomplete="off"></label>
+      <div class="error" id="gErr"></div><button class="btn primary" id="gSave">${esc(t('drive.save'))}</button>
+      <p class="muted tiny">${esc(t('setup.local'))}</p></div>`;
+  } else if (!st.connected) {
+    html += `<div class="card dset"><h2>${esc(t('drive.step2'))}</h2>
+      <p class="muted">${t('drive.connectText')}</p>
+      <div class="error" id="gErr"></div><div class="row"><button class="btn primary" id="gConnect">${esc(t('drive.connect'))}</button><button class="btn" id="gReset">${esc(t('drive.changeCreds'))}</button></div></div>`;
+  } else {
+    const folders = st.folders || [];
+    html += `<div class="section"><div class="row" style="margin-bottom:14px"><h2>${esc(t('drive.added', { n: folders.length }))}</h2><span class="spacer"></span><span class="muted tiny">${esc(st.email)}</span><button class="btn small" id="gDisconnect">${esc(t('drive.disconnect'))}</button></div>`
+      + (folders.length
+        ? '<div class="files">' + folders.map((f) => `<div class="file"><span class="ico">📁</span><div class="ft"><b>${esc(f.name)}</b></div><button class="btn small primary" data-open="${esc(f.id)}">${esc(t('drive.openCourse'))}</button><button class="btn small" data-rm="${esc(f.id)}">${esc(t('drive.remove'))}</button></div>`).join('') + '</div>'
+        : `<p class="muted">${esc(t('drive.none'))}</p>`)
+      + `</div><div class="section"><h2>${esc(t('drive.choose'))}</h2><div class="tabs-line" style="margin-bottom:6px">`
+      + Object.entries(ROOT_KEYS).map(([k, key]) => `<span class="t ${v.root === k ? 'on' : ''}" data-root="${k}">${esc(t(key))}</span>`).join('')
+      + '</div><div class="crumbs" id="gCrumbs"></div><div id="gList"></div></div>';
+  }
+  $('#content').innerHTML = html;
+  bindExternalLinks($('#content'));
+  const err = (e) => { const el = $('#gErr'); if (el) el.textContent = e.message; };
+  if ($('#gSave')) $('#gSave').onclick = async () => { try { await api.driveSaveCredentials($('#gId').value, $('#gSecret').value); refreshDrive(); } catch (e) { err(e); } };
+  if ($('#gReset')) $('#gReset').onclick = () => { v.status.hasCredentials = false; renderDrive(); };
+  if ($('#gConnect')) $('#gConnect').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = t('drive.waiting');
+    try { await api.driveConnect(); toast(t('drive.connected')); await refreshDrive(); } catch (x) { err(x); b.disabled = false; b.textContent = t('drive.connect'); }
+  };
+  if ($('#gDisconnect')) $('#gDisconnect').onclick = async () => { if (confirm(t('drive.confirmDisconnect'))) { await api.driveDisconnect(); refreshDrive(); } };
+  $$('#content [data-rm]').forEach((b) => b.onclick = async () => { await api.driveRemoveFolder(b.dataset.rm); await reloadCoursesQuiet(); refreshDrive(); });
+  $$('#content [data-open]').forEach((b) => b.onclick = () => openCourse('gd:' + b.dataset.open));
+  $$('#content [data-root]').forEach((c) => c.onclick = () => { v.root = c.dataset.root; v.trail = []; $$('#content [data-root]').forEach((x) => x.classList.toggle('on', x === c)); loadDriveFolder(); });
+}
+
+function renderDriveList() {
+  const v = state.view; const list = $('#gList'); if (!list) return;
+  $('#gCrumbs').innerHTML = [`<a href="#" data-crumb="-1">${esc(t(ROOT_KEYS[v.root]))}</a>`]
+    .concat(v.trail.map((x, i) => `<a href="#" data-crumb="${i}">${esc(x.name)}</a>`)).join(' <span class="muted">›</span> ');
+  $$('#gCrumbs [data-crumb]').forEach((a) => a.onclick = (e) => { e.preventDefault(); v.trail = v.trail.slice(0, Number(a.dataset.crumb) + 1); loadDriveFolder(); });
+  if (!v.items) { list.innerHTML = '<div class="skeleton" style="height:60px"></div>'; return; }
+  if (v.error) { list.innerHTML = `<div class="empty">${esc(v.error)}</div>`; return; }
+  const added = new Set((v.status.folders || []).map((f) => f.id));
+  const folders = v.items.filter((x) => x.kind === 'folder');
+  const vids = v.items.filter((x) => x.kind === 'video').length;
+  const files = v.items.length - folders.length - vids;
+  const cur = v.trail[v.trail.length - 1];
+  let html = cur ? `<div class="drow here"><span class="ico">📂</span><div class="ft"><b>${esc(t('drive.thisFolder', { name: cur.name }))}</b><small class="muted">${esc(t('drive.counts', { videos: vids, files }))}</small></div>${addBtn(cur, added)}</div>` : '';
+  html += folders.map((f) => `<div class="drow" data-into="${esc(f.id)}"><span class="ico">${f.shortcut ? '↗' : '📁'}</span><div class="ft"><b>${esc(f.name)}</b></div>${addBtn(f, added)}</div>`).join('');
+  if (!folders.length && !cur) html += `<div class="empty">${esc(t('drive.empty'))}</div>`;
+  list.innerHTML = html;
+  $$('#gList [data-into]').forEach((r) => r.onclick = (e) => {
+    if (e.target.closest('button')) return;
+    const f = v.items.find((x) => x.id === r.dataset.into);
+    v.trail.push({ id: f.id, name: f.name });
+    loadDriveFolder();
+  });
+  $$('#gList [data-add]').forEach((b) => b.onclick = async () => {
+    const f = v.trail.concat(v.items).find((x) => x.id === b.dataset.add);
+    v.status.folders = await api.driveAddFolder(f.id, f.name);
+    toast(t('drive.addedToast', { name: f.name }));
+    await reloadCoursesQuiet();
+    renderDrive(); renderDriveList();
+  });
+}
+
+function addBtn(f, added) {
+  return added.has(f.id) ? `<span class="muted tiny">${esc(t('drive.isAdded'))}</span>` : `<button class="btn small" data-add="${esc(f.id)}">${esc(t('drive.add'))}</button>`;
+}
+
+// Refreshes only the Drive courses (without reloading Telegram channels).
+async function reloadCoursesQuiet() {
+  try {
+    const dc = await api.driveCourses();
+    state.courses = dc.concat(state.courses.filter((c) => c.source !== 'drive'));
+  } catch {}
+  renderRail();
+}
+
+// ---------- course page
+let video = null;
+let lastSave = 0;
+
+async function openCourse(id, lessonId) {
+  stopPlayer();
+  const course = state.courses.find((c) => c.id === id);
+  if (!course) return;
+  state.query = ''; $('#search').value = '';
+  state.view = { type: 'course', course, lessons: [], modules: [], open: new Set(), current: null, filter: 'all', tab: 'overview', materials: null };
+  const view = state.view;
+  api.getMaterials(id).then((m) => { view.materials = m; }, () => { view.materials = []; }).then(() => {
+    if (state.view !== view) return;
+    updateMaterialsTab();
+    if (view.tab === 'files') renderTab();
+  });
+  renderChrome();
+  $('#content').innerHTML = `<div class="crumb"><a data-go="courses">${esc(t('nav.courses'))}</a>${I.chevR}<span>${esc(courseTitle(course))}</span></div>${course.source === 'drive' && course.count == null ? `<div class="scan-note" id="loadNote"><span class="spinner"></span>${esc(t('drive.reading'))}</div>` : ''}<div class="course"><div><div class="skeleton" style="aspect-ratio:16/9;height:auto"></div></div><div class="skeleton" style="height:420px"></div></div>`;
+  try {
+    const lessons = await api.getLessons(id, false);
+    if (state.view !== view) return;
+    course.count = lessons.length;
+    view.lessons = sortLessons(lessons);
+    view.modules = modulesOf(view.lessons);
+  } catch (e) {
+    $('#content').innerHTML = `<div class="empty">${esc(t('course.loadErr'))}<br><span class="tiny">${esc(e.message)}</span></div>`;
+    return;
+  }
+  const { lessons } = view;
+  if (!lessons.length) { $('#content').innerHTML = `<div class="empty">${esc(t('course.noVideos'))}</div>`; return; }
+  const prog = state.progress[id] || {};
+  const start = lessons.find((l) => String(l.id) === String(lessonId))
+    || lessons.find((l) => state.last && state.last.courseId === id && String(l.id) === String(state.last.lessonId))
+    || lessons.find((l) => !(prog[l.id] && prog[l.id].done))
+    || lessons[0];
+  renderCourse();
+  playLesson(start.id, false);
+}
+
+// Reloads lessons without interrupting the video (e.g. Drive finished refreshing in the background).
+async function refreshLessonsQuiet() {
+  const v = state.view;
+  try {
+    const lessons = await api.getLessons(v.course.id, false);
+    if (state.view !== v) return;
+    v.course.count = lessons.length; v.lessons = sortLessons(lessons); v.modules = modulesOf(v.lessons);
+    renderOutline(); toast(t('course.updated'));
+  } catch {}
+}
+
+function sortLessons(list) {
+  const arr = list.slice();
+  if (state.settings.sort === 'natural') arr.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }) || orderOf(a) - orderOf(b));
+  else arr.sort((a, b) => orderOf(a) - orderOf(b));
+  return arr;
+}
+
+function moduleOf(l) { const v = state.view; return v.modules.find((m) => m.lessons.includes(l)); }
+
+function renderCourse() {
+  const v = state.view; const c = v.course;
+  $('#content').innerHTML = `
+    <div class="crumb"><a data-go="courses">${esc(t('nav.courses'))}</a>${I.chevR}<span>${esc(courseTitle(c))}</span></div>
+    <div class="course">
+      <div>
+        <div class="player"><video id="video" controls controlsList="nodownload" preload="metadata"></video></div>
+        <div class="lesson-head"><div class="lh"><div class="mod-label" id="modLabel"></div><h2 id="lessonTitle"></h2></div></div>
+        <div class="controls">
+          <button class="btn small" id="btnPrev" title="${esc(t('course.prevTitle'))}">${I.prev} ${esc(t('course.prev'))}</button>
+          <button class="btn small" id="btnNext" title="${esc(t('course.nextTitle'))}">${esc(t('course.next'))} ${I.next}</button>
+          <button class="btn small primary" id="btnDone">${I.check} ${esc(t('course.complete'))}</button>
+          <span class="sep"></span>
+          <label class="check"><input type="checkbox" id="chkAuto"> ${esc(t('course.autoNext'))}</label>
+          <select id="rate" title="${esc(t('course.speed'))}">${[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => `<option value="${r}">${r}x</option>`).join('')}</select>
+        </div>
+        <div class="ctabs"><div class="tab ${v.tab === 'overview' ? 'active' : ''}" data-tab="overview">${esc(t('tab.overview'))}</div><div class="tab ${v.tab === 'notes' ? 'active' : ''}" data-tab="notes">${esc(t('tab.notes'))}</div><div class="tab ${v.tab === 'files' ? 'active' : ''}" data-tab="files" id="tabFiles">${esc(t('tab.files'))}</div><div class="tab ${v.tab === 'more' ? 'active' : ''}" data-tab="more">${esc(t('tab.more'))}</div></div>
+        <div class="tabbody" id="tabbody"></div>
+      </div>
+      <div class="outline">
+        <div class="ol-head">
+          <div class="r"><h3>${esc(t('ol.title'))}</h3><span id="olCount"></span></div>
+          <div class="thin"><i id="olBar"></i></div>
+          <div class="filters"><span class="chip ${v.filter === 'all' ? 'on' : ''}" data-f="all">${esc(t('ol.all'))}</span><span class="chip ${v.filter === 'todo' ? 'on' : ''}" data-f="todo">${esc(t('ol.todo'))}</span><span class="chip" id="chipExpand">${esc(t('ol.expand'))}</span></div>
+        </div>
+        <div class="ol-list" id="olList"></div>
+      </div>
+    </div>`;
+  video = $('#video');
+  $('#content [data-go]').onclick = () => go('courses');
+  $('#chkAuto').checked = !!state.settings.autoNext;
+  $('#chkAuto').onchange = async (e) => { state.settings = await api.setSettings({ autoNext: e.target.checked }); };
+  $('#rate').value = String(state.settings.rate || 1);
+  $('#rate').onchange = async (e) => { video.playbackRate = Number(e.target.value); state.settings = await api.setSettings({ rate: Number(e.target.value) }); };
+  $('#btnDone').onclick = toggleDone;
+  $('#btnNext').onclick = () => step(1);
+  $('#btnPrev').onclick = () => step(-1);
+  $$('.ol-head .chip[data-f]').forEach((ch) => ch.onclick = () => { v.filter = ch.dataset.f; $$('.ol-head .chip[data-f]').forEach((x) => x.classList.toggle('on', x === ch)); renderOutline(); });
+  $('#chipExpand').onclick = () => {
+    const all = v.open.size >= v.modules.length;
+    v.open = all ? new Set([moduleOf(curLesson()).key]) : new Set(v.modules.map((m) => m.key));
+    renderOutline();
+  };
+  $$('.ctabs .tab').forEach((el) => el.onclick = () => { v.tab = el.dataset.tab; $$('.ctabs .tab').forEach((x) => x.classList.toggle('active', x === el)); renderTab(); });
+  video.addEventListener('timeupdate', onTime);
+  video.addEventListener('pause', saveNow);
+  video.addEventListener('ended', onEnded);
+  video.addEventListener('error', () => toast(t('lesson.cantPlay'), 6000));
+  // Hovering a lesson starts downloading its beginning.
+  $('#olList').addEventListener('mouseover', (e) => {
+    const el = e.target.closest('.lesson'); if (el) prefetch(lessonIdOf(el.dataset.id));
+  });
+  updateMaterialsTab();
+}
+
+// Course content: modules as an accordion; the current lesson's module stays open.
+function renderOutline() {
+  const v = state.view; if (!v || v.type !== 'course') return;
+  const prog = state.progress[v.course.id] || {};
+  const q = state.query.trim().toLowerCase();
+  const isDone = (l) => !!(prog[l.id] && prog[l.id].done);
+  const doneAll = v.lessons.filter(isDone).length;
+  const pct = v.lessons.length ? Math.round((doneAll / v.lessons.length) * 100) : 0;
+  $('#olCount').textContent = `${doneAll}/${v.lessons.length} · ${pct}%`;
+  $('#olBar').style.width = pct + '%';
+  $('#olBar').parentElement.classList.toggle('ok', pct === 100);
+  const cur = curLesson(); const curMod = cur && moduleOf(cur);
+  const multi = v.modules.length > 1;
+  let html = '';
+  let lastCat = null;
+  for (const m of v.modules) {
+    let ls = m.lessons;
+    if (v.filter === 'todo') ls = ls.filter((l) => !isDone(l));
+    // Search finds lessons by title and whole modules by name.
+    const modHit = q && (m.title.toLowerCase().includes(q) || m.cat.toLowerCase().includes(q));
+    if (q && !modHit) ls = ls.filter((l) => nice(l.title).toLowerCase().includes(q));
+    if (!ls.length && (v.filter === 'todo' || q)) continue;
+    const done = m.lessons.filter(isDone).length;
+    const open = !multi || (q && !modHit) || v.open.has(m.key);
+    const mp = Math.round((done / m.lessons.length) * 100);
+    if (m.cat && m.cat !== lastCat) { html += `<div class="ol-cat">${esc(nice(m.cat))}</div>`; lastCat = m.cat; }
+    html += `<div class="mod ${open ? 'open' : ''} ${m === curMod ? 'current' : ''} ${done === m.lessons.length ? 'complete' : ''}">`;
+    if (multi) {
+      html += `<div class="mod-h" data-mod="${esc(m.key)}"><div class="mod-n">${done === m.lessons.length ? I.check : esc(m.num)}</div>
+        <div class="mod-t"><b>${esc(m.title)}</b><small>${esc(t('ol.lessonsDone', { done, n: m.lessons.length }))}${m.duration ? ' · ' + fmtTotal(m.duration) : ''}</small><div class="thin ${mp === 100 ? 'ok' : ''}"><i style="width:${mp}%"></i></div></div>${I.chevD}</div>`;
+    }
+    if (open) {
+      let lastSub = null;
+      html += '<div class="mod-body">' + ls.map((l) => {
+        const p = prog[l.id] || {};
+        const part = !p.done && p.dur ? Math.min(100, (p.pos / p.dur) * 100) : 0;
+        let head = '';
+        if (l.sub && l.sub !== lastSub) { head = `<div class="mod-sub">${esc(nice(l.sub))}</div>`; lastSub = l.sub; }
+        const active = l.id === v.current;
+        return head + `<div class="lesson ${active ? 'active' : ''} ${p.done ? 'done' : ''} ${l.blocked ? 'locked' : ''}" data-id="${esc(l.id)}" ${l.blocked ? `title="${esc(t('ol.blockedTitle'))}"` : ''}>
+          <div class="st">${p.done ? I.check : l.blocked ? I.lock : active ? I.play : I.dot}</div>
+          <div class="lt"><b>${esc(nice(l.title))}</b><small>${l.blocked ? esc(t('ol.blocked')) : fmtDur(l.duration)}${part > 2 ? `<span class="mini"><i style="width:${part}%"></i></span>` : ''}</small></div></div>`;
+      }).join('') + '</div>';
+    }
+    html += '</div>';
+  }
+  $('#olList').innerHTML = html || `<div class="empty tiny">${esc(t('ol.empty'))}</div>`;
+  $$('#olList .mod-h').forEach((h) => h.onclick = () => {
+    const k = h.dataset.mod;
+    v.open.has(k) ? v.open.delete(k) : v.open.add(k);
+    renderOutline();
+  });
+  $$('#olList .lesson').forEach((el) => el.onclick = () => playLesson(lessonIdOf(el.dataset.id), true));
+}
+
+const prefetched = new Set();
+function prefetch(id) {
+  const v = state.view; if (!v || v.type !== 'course' || id === v.current) return;
+  const key = v.course.id + ':' + id; if (prefetched.has(key)) return;
+  prefetched.add(key);
+  api.prefetch(v.course.id, id).catch(() => {});
+}
+
+function updateMaterialsTab() {
+  const el = $('#tabFiles'); const v = state.view; if (!el || !v) return;
+  el.textContent = v.materials && v.materials.length ? t('tab.filesN', { n: v.materials.length }) : t('tab.files');
+}
+
+function fileIcon(name) {
+  const n = String(name).toLowerCase();
+  if (/[._](zip|rar|7z|tar|gz)(\.\d+)?$|\.(r\d\d|part\d+\.rar)$/.test(n)) return '🗜'; // includes split parts: .zip.001
+  const ext = n.split('.').pop() || '';
+  if (ext === 'pdf') return '📕';
+  if (/^(png|jpe?g|gif|webp|svg)$/.test(ext)) return '🖼';
+  if (/^(mp3|m4a|wav|ogg)$/.test(ext)) return '🎧';
+  if (/^(xlsx?|csv)$/.test(ext)) return '📊';
+  if (/^(docx?|txt|md)$/.test(ext)) return '📄';
+  return '📎';
+}
+
+function orderOf(l) { return l.order != null ? l.order : l.id; }
+function lessonIdOf(s) { const l = state.view && state.view.lessons && state.view.lessons.find((x) => String(x.id) === s); return l ? l.id : s; }
+function curLesson() { const v = state.view; return v.lessons.find((l) => l.id === v.current); }
+
+function updateDoneBtn(done) {
+  const b = $('#btnDone'); if (!b) return;
+  b.innerHTML = `${I.check} ${esc(done ? t('course.completed') : t('course.complete'))}`;
+  b.classList.toggle('primary', !done); b.classList.toggle('done', !!done);
+}
+
+// keepVideo: redraw texts only (e.g. after changing the language) without reloading the video.
+function playLesson(id, autoplay, keepVideo) {
+  const v = state.view; if (!keepVideo) saveNow();
+  v.current = id;
+  const l = curLesson(); if (!l) return;
+  const m = moduleOf(l);
+  if (m) v.open.add(m.key);
+  const p = (state.progress[v.course.id] || {})[id] || {};
+  $('#lessonTitle').textContent = nice(l.title);
+  const idx = v.lessons.indexOf(l);
+  $('#modLabel').textContent = v.modules.length > 1 && m ? t('lesson.moduleLabel', { num: m.num, title: m.title }) : t('lesson.nOfM', { i: idx + 1, n: v.lessons.length });
+  updateDoneBtn(p.done);
+  if (!keepVideo) {
+    if (l.blocked) toast(t('lesson.blockedToast'), 7000);
+    video.src = `${state.base}/v/${enc(l.courseId)}/${enc(l.id)}`;
+    video.playbackRate = Number(state.settings.rate || 1);
+    const resumeAt = p.pos && !p.done && p.dur && p.pos < p.dur - 8 ? p.pos : 0;
+    video.onloadedmetadata = () => { if (resumeAt > 3) video.currentTime = resumeAt; video.playbackRate = Number(state.settings.rate || 1); };
+    if (autoplay) video.play().catch(() => {});
+    if (v.lessons[idx + 1]) setTimeout(() => prefetch(v.lessons[idx + 1].id), 4000); // warm up the next lesson
+  }
+  renderTab(); renderOutline();
+  const el = $(`#olList .lesson[data-id="${CSS.escape(String(id))}"]`); if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+async function renderTab() {
+  const v = state.view; const l = curLesson(); if (!l) return;
+  const body = $('#tabbody');
+  if (v.tab === 'overview') {
+    const m = moduleOf(l);
+    body.innerHTML = `<div class="desc">${esc(l.caption || t('over.noDesc'))}</div>
+      <div class="meta-line">${m && v.modules.length > 1 ? `<span>${esc(t('over.module', { num: m.num, title: m.title }))}</span>` : ''}${l.duration ? `<span>${esc(t('over.duration', { d: fmtDur(l.duration) }))}</span>` : ''}${l.date ? `<span>${esc(t('over.published', { date: new Date(l.date * 1000).toLocaleDateString(LANG) }))}</span>` : ''}${l.size ? `<span>${fmtSize(l.size)}</span>` : ''}</div>`;
+  } else if (v.tab === 'notes') {
+    const note = await api.getNote(l.courseId, String(l.id));
+    if (v.current !== l.id) return;
+    body.innerHTML = `<textarea id="note" placeholder="${esc(t('notes.ph'))}"></textarea><p class="muted tiny">${esc(t('notes.saved'))}</p>`;
+    const ta = $('#note'); ta.value = note; let tm;
+    ta.oninput = () => { clearTimeout(tm); tm = setTimeout(() => api.setNote(l.courseId, String(l.id), ta.value), 400); };
+  } else if (v.tab === 'files') {
+    if (!v.materials) { body.innerHTML = `<p class="muted tiny">${esc(t('files.loading'))}</p>`; return; }
+    if (!v.materials.length) { body.innerHTML = `<p class="muted">${esc(t('files.none'))}</p>`; return; }
+    body.innerHTML = `<div class="files">${v.materials.map((f) => `
+      <div class="file"><span class="ico">${fileIcon(f.fileName)}</span>
+        <div class="ft"><b>${esc(f.fileName)}</b><small class="muted">${fmtSize(f.size)}${f.caption ? ' · ' + esc(f.caption.split('\n')[0].slice(0, 90)) : ''}</small></div>
+        <button class="btn small" data-dl="${esc(f.id)}">${esc(t('files.download'))}</button></div>`).join('')}</div>
+      ${v.materials.some((f) => /\.\d{3}$/.test(f.fileName)) ? `<p class="muted tiny">${esc(t('files.parts'))}</p>` : ''}`;
+    $$('[data-dl]', body).forEach((b) => b.onclick = async () => {
+      const f = v.materials.find((x) => String(x.id) === b.dataset.dl);
+      b.disabled = true;
+      try { const p = await api.download(f.courseId, f.id, f.fileName); if (p) toast(t('toast.savedTo', { path: p }), 5000); } catch (e) { toast(e.message, 5000); }
+      b.disabled = false;
+    });
+  } else {
+    body.innerHTML = `<div class="row" style="flex-wrap:wrap"><button class="btn" id="btnDl">${esc(t('more.downloadVideo'))}</button><button class="btn" id="btnRefresh">${esc(t('more.refresh'))}</button>
+      <label class="check" style="margin-left:8px">${esc(t('more.order'))} <select id="selSort"><option value="chrono">${esc(t('more.orderIndex'))}</option><option value="natural">${esc(t('more.orderTitle'))}</option></select></label></div>
+      <p class="muted tiny" style="margin-top:16px">${esc(t('more.shortcuts'))}</p>`;
+    $('#selSort').value = state.settings.sort === 'natural' ? 'natural' : 'chrono';
+    $('#selSort').onchange = async (e) => {
+      state.settings = await api.setSettings({ sort: e.target.value });
+      v.lessons = sortLessons(v.lessons); v.modules = modulesOf(v.lessons); renderOutline();
+    };
+    $('#btnDl').onclick = async () => { try { const f = await api.download(l.courseId, l.id, l.fileName || `${nice(l.title)}.mp4`); if (f) toast(t('toast.savedTo', { path: f }), 5000); } catch (e) { toast(e.message, 5000); } };
+    $('#btnRefresh').onclick = async () => {
+      toast(t('toast.updating'));
+      try {
+        const lessons = await api.getLessons(v.course.id, true);
+        v.course.count = lessons.length; v.lessons = sortLessons(lessons); v.modules = modulesOf(v.lessons);
+        renderOutline(); toast(t('toast.nLessons', { n: lessons.length }));
+      } catch (e) { toast(e.message, 5000); }
+    };
+  }
+}
+
+// ---------- progress
+function onTime() {
+  const v = state.view; if (!v || v.type !== 'course' || !video) return;
+  const l = curLesson(); if (!l || !video.duration) return;
+  if (Date.now() - lastSave > 5000) saveNow();
+  const p = (state.progress[v.course.id] || {})[l.id] || {};
+  if (!p.done && video.currentTime / video.duration > 0.92) setDone(true);
+}
+
+function saveNow() {
+  const v = state.view; if (!v || v.type !== 'course' || !video || !video.duration || !v.current) return;
+  lastSave = Date.now();
+  const id = v.current, cid = v.course.id;
+  const patch = { pos: Math.floor(video.currentTime), dur: Math.floor(video.duration) };
+  const c = (state.progress[cid] ||= {});
+  c[id] = { ...(c[id] || {}), ...patch, updated: Date.now() };
+  state.last = { courseId: cid, lessonId: id };
+  api.setProgress(cid, String(id), patch).catch(() => {});
+}
+
+function setDone(done) {
+  const v = state.view; const l = curLesson(); if (!l) return;
+  const c = (state.progress[v.course.id] ||= {});
+  c[l.id] = { ...(c[l.id] || {}), done, updated: Date.now() };
+  api.setProgress(v.course.id, String(l.id), { done }).catch(() => {});
+  updateDoneBtn(done);
+  renderOutline();
+}
+function toggleDone() {
+  const v = state.view; const p = (state.progress[v.course.id] || {})[v.current] || {};
+  setDone(!p.done);
+}
+function onEnded() {
+  setDone(true);
+  if (state.settings.autoNext) step(1, true);
+}
+function step(dir, autoplay = true) {
+  const v = state.view; const i = v.lessons.findIndex((l) => l.id === v.current);
+  const n = v.lessons[i + dir];
+  if (n) playLesson(n.id, autoplay); else if (dir > 0) toast(t('toast.end'));
+}
+
+// ---------- keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  const v = state.view;
+  if (!v || v.type !== 'course' || !video) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox') return;
+  const k = e.key.toLowerCase();
+  const seek = (s) => { video.currentTime = Math.max(0, Math.min(video.duration || 1e9, video.currentTime + s)); };
+  const setRate = async (r) => { r = Math.max(0.5, Math.min(3, Math.round(r * 100) / 100)); video.playbackRate = r; state.settings = await api.setSettings({ rate: r }); const sel = $('#rate'); if (sel) sel.value = [0.75, 1, 1.25, 1.5, 1.75, 2].includes(r) ? String(r) : sel.value; toast(t('toast.speed', { r }), 900); };
+  if (k === ' ') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+  else if (k === 'arrowright') seek(5); else if (k === 'arrowleft') seek(-5);
+  else if (k === 'l') seek(10); else if (k === 'j') seek(-10);
+  else if (k === 'n') step(1); else if (k === 'p') step(-1);
+  else if (k === 'f') { document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen(); }
+  else if (k === ']') setRate(video.playbackRate + 0.25); else if (k === '[') setRate(video.playbackRate - 0.25);
+});
+window.addEventListener('beforeunload', saveNow);
+
+boot().catch((e) => { applyStatic(); toast(t('err.generic', { msg: e.message }), 8000); show('screen-setup'); });

@@ -1,0 +1,118 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Store } = require('./src/store');
+const { TelegramService } = require('./src/telegram');
+const { createMediaServer } = require('./src/server');
+const { DriveService, isDriveId } = require('./src/drive');
+const { APP_NAME, resolveLang } = require('./renderer/i18n');
+
+// The app used to be called "TeleCursos": keep the user's data (session, progress, notes)
+// by moving the old data folder to the new name on first launch.
+(function migrateUserData() {
+  try {
+    const current = app.getPath('userData');
+    const legacy = path.join(app.getPath('appData'), 'TeleCursos');
+    if (!fs.existsSync(current) && fs.existsSync(legacy)) {
+      try { fs.renameSync(legacy, current); } catch { app.setPath('userData', legacy); }
+    }
+  } catch {}
+})();
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win, store, tg, drive, media, mediaBase = '';
+
+function send(ev) {
+  if (win && !win.isDestroyed()) win.webContents.send('event', ev);
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  win = new BrowserWindow({
+    width: 1320,
+    height: 820,
+    minWidth: 980,
+    minHeight: 620,
+    backgroundColor: '#0f1117',
+    title: APP_NAME,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Links externos abrem no navegador; a janela nunca navega para fora do app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+async function boot() {
+  const dir = app.getPath('userData');
+  store = new Store(dir, safeStorage);
+  // First run: follow the system language (English, Spanish or Brazilian Portuguese).
+  if (!store.data.settings.lang) { store.setSettings({ lang: resolveLang(app.getLocale()) }); store.flush(); }
+  tg = new TelegramService({ store, dataDir: dir });
+  tg.on('event', send);
+  drive = new DriveService({ store, dataDir: dir, openBrowser: (url) => shell.openExternal(url) });
+  drive.on('event', send);
+  media = createMediaServer(tg, drive);
+  mediaBase = await media.start();
+
+  const h = (name, fn) => ipcMain.handle(name, async (_e, ...args) => {
+    try { return { ok: true, data: await fn(...args) }; }
+    catch (err) { return { ok: false, error: (err && (err.errorMessage || err.message)) || String(err) }; }
+  });
+
+  h('state', async () => ({
+    hasCredentials: tg.hasCredentials(),
+    loggedIn: tg.loggedIn,
+    base: mediaBase,
+    settings: store.data.settings,
+    encrypted: safeStorage.isEncryptionAvailable(),
+  }));
+  h('saveCredentials', (id, hash) => tg.saveCredentials(id, hash));
+  h('init', () => tg.init());
+  h('login', () => { tg.login().catch((e) => send({ type: 'login-failed', message: e.message })); return true; });
+  h('submit', (kind, value) => tg.submit(kind, value));
+  h('logout', () => tg.logout());
+  h('me', () => tg.me());
+  // Cursos = canais do Telegram com índice + pastas do Google Drive adicionadas.
+  h('listCourses', async () => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses() : [])]);
+  h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
+  h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
+  h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });
+  // Google Drive
+  h('driveStatus', () => drive.status());
+  h('driveCourses', () => drive.listCourses());
+  h('driveSaveCredentials', (id, secret) => drive.saveCredentials(id, secret));
+  h('driveConnect', () => drive.connect());
+  h('driveDisconnect', () => drive.disconnect());
+  h('driveBrowse', (where) => drive.browse(where));
+  h('driveAddFolder', (id, name) => drive.addFolder(id, name));
+  h('driveRemoveFolder', (id) => drive.removeFolder(id));
+  h('getProgress',() => ({ progress: store.getProgress(), last: store.data.last }));
+  h('setProgress', (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch));
+  h('getNote', (courseId, lessonId) => store.getNote(courseId, lessonId));
+  h('setNote', (courseId, lessonId, text) => store.setNote(courseId, lessonId, text));
+  h('setSettings', (patch) => store.setSettings(patch));
+  h('openExternal', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
+  h('download', async (courseId, lessonId, suggested) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: suggested || `lesson-${lessonId}.mp4` });
+    if (r.canceled || !r.filePath) return false;
+    await (isDriveId(courseId) ? drive : tg).downloadTo(courseId, lessonId, r.filePath);
+    return r.filePath;
+  });
+
+  createWindow();
+}
+
+app.whenReady().then(boot);
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('before-quit', () => { try { store && store.flush(); media && media.stop(); } catch {} });
+app.on('window-all-closed', () => app.quit());

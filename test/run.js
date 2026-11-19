@@ -1,0 +1,388 @@
+// Testes offline (sem Telegram): lógica de títulos, store e streaming com Range.
+const assert = require('assert');
+const http = require('http');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { cleanTitle, sortLessons, messageToLesson } = require('../src/lessons');
+const { Store } = require('../src/store');
+const { TelegramService, REQ } = require('../src/telegram');
+const { createMediaServer } = require('../src/server');
+const { DriveService } = require('../src/drive');
+const { isIndexText, parseIndex, lessonTag } = require('../src/course-index');
+const { STRINGS, translate, resolveLang } = require('../renderer/i18n');
+
+let passed = 0;
+const ok = (name, fn) => Promise.resolve().then(fn).then(() => { passed++; console.log('✓', name); }, (e) => { console.error('✗', name, '\n', e); process.exitCode = 1; });
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'telecursos-'));
+
+// ---- dados simulados
+const DATA = crypto.randomBytes(REQ * 5 + 12345); // ~2,6 MB, tamanho não alinhado
+const doc = { size: DATA.length, mimeType: 'video/mp4', thumbs: [], attributes: [{ className: 'DocumentAttributeVideo', duration: 61.4 }, { className: 'DocumentAttributeFilename', fileName: 'aula_01.mp4' }] };
+const fakeMsg = { id: 7, date: 1700000000, message: 'Aula 1 - Introdução\n#curso https://x.com', media: { document: doc } };
+
+const mockClient = {
+  iterDownload({ offset, limit, requestSize }) {
+    const off = Number(offset.toString());
+    assert.strictEqual(off % 4096, 0, 'offset deve ser múltiplo de 4096');
+    assert.strictEqual((1024 * 1024) % requestSize, 0, 'requestSize deve dividir 1MB');
+    return (async function* () {
+      for (let i = 0; i < limit; i++) {
+        const s = off + i * requestSize;
+        if (s >= DATA.length) return;
+        yield DATA.subarray(s, Math.min(s + requestSize, DATA.length));
+      }
+    })();
+  },
+};
+
+function get(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+}
+
+(async () => {
+  await ok('cleanTitle usa a 1ª linha sem hashtags/links', () => {
+    assert.strictEqual(cleanTitle(fakeMsg.message, '', ''), 'Aula 1 - Introdução');
+    assert.strictEqual(cleanTitle('#a #b', 'meu_video.final.mp4', ''), 'meu video final');
+    assert.strictEqual(cleanTitle('', '', 'Aula 3'), 'Aula 3');
+  });
+
+  await ok('messageToLesson extrai duração, nome e tamanho', () => {
+    const l = messageToLesson(fakeMsg, '-100123');
+    assert.strictEqual(l.duration, 61);
+    assert.strictEqual(l.fileName, 'aula_01.mp4');
+    assert.strictEqual(l.size, DATA.length);
+    assert.strictEqual(messageToLesson({ id: 1, media: { document: { attributes: [], mimeType: 'application/pdf' } } }, 'x'), null);
+  });
+
+  await ok('sortLessons natural: Aula 2 antes de Aula 10', () => {
+    const r = sortLessons([{ id: 1, title: 'Aula 10' }, { id: 2, title: 'Aula 2' }], 'natural');
+    assert.deepStrictEqual(r.map((x) => x.title), ['Aula 2', 'Aula 10']);
+    assert.deepStrictEqual(sortLessons([{ id: 5, title: 'a' }, { id: 3, title: 'b' }], 'chrono').map((x) => x.id), [3, 5]);
+  });
+
+  await ok('Store persiste progresso, notas e segredos', () => {
+    const s = new Store(path.join(tmp, 's'), null);
+    s.setProgress('c1', '10', { pos: 30, dur: 100 });
+    s.setNote('c1', '10', 'oi');
+    s.setSecret('session', 'abc123');
+    s.flush();
+    const s2 = new Store(path.join(tmp, 's'), null);
+    assert.strictEqual(s2.getProgress().c1['10'].pos, 30);
+    assert.strictEqual(s2.getNote('c1', '10'), 'oi');
+    assert.strictEqual(s2.getSecret('session'), 'abc123');
+    assert.strictEqual(s2.data.last.lessonId, '10');
+    assert.strictEqual(s2.data.settings.autoNext, true);
+  });
+
+
+  await ok('índice: reconhece mensagem de índice e ignora fixados comuns', () => {
+    const ix = ['Clique aqui para ver o Menu.', '', 'Documents', '#Doc001', '', '= 01 VÍDEO OBRIGATÓRIO', '#F001', '', '= 02 O Método GUIA', '== Os Fundamentos', '#F002 #F003 #F004'].join('\n');
+    assert.ok(isIndexText(ix));
+    assert.ok(isIndexText('== 3 Aulas práticas\n#F123 #F124 #F125'));
+    assert.ok(!isIndexText('Tudo em um único aplicativo. Ouça músicas com o Amazon Music Unlimited.'));
+    assert.ok(!isIndexText('#cafeina | Dicas para currículos #vagas #ti'));
+  });
+
+  await ok('índice: mapeia tags para seção e submódulo (inclusive "🪿=>")', () => {
+    const m = parseIndex(['Documents', '#Doc001', '= 01 Comece', '#F001', '= 06 Execução', '== 1. O Início', '=== 1. Motivação', '#F013', '== 2. Armas', '#F017 #F018'].join('\n'));
+    assert.deepStrictEqual(m.F001, { section: '01 Comece', sub: '' });
+    assert.deepStrictEqual(m.F013, { section: '06 Execução', sub: '1. O Início' });
+    assert.deepStrictEqual(m.F018, { section: '06 Execução', sub: '2. Armas' });
+    assert.strictEqual(m.DOC001, undefined);
+    const g = parseIndex('🪿=> 01 - Fundação\n🪿=>🪿=> Módulo 1\n#A001 #A002');
+    assert.deepStrictEqual(g.A002, { section: '01 - Fundação', sub: 'Módulo 1' });
+    assert.strictEqual(lessonTag('#F013 1. Motivação #curso'), 'F013');
+  });
+
+  await ok('i18n: EN, ES e PT-BR têm as mesmas chaves', () => {
+    const en = Object.keys(STRINGS.en).sort();
+    assert.deepStrictEqual(Object.keys(STRINGS.es).sort(), en);
+    assert.deepStrictEqual(Object.keys(STRINGS['pt-BR']).sort(), en);
+  });
+
+  await ok('i18n: plural, variáveis, nome do app e idioma do sistema', () => {
+    assert.strictEqual(translate('en', 'card.lessons', { n: 1 }), '1 lesson');
+    assert.strictEqual(translate('pt-BR', 'card.lessons', { n: 3 }), '3 aulas');
+    assert.strictEqual(translate('es', 'resume.done', { done: 2, total: 9 }), '2 de 9 clases completadas');
+    assert.match(translate('pt-BR', 'oauth.okText'), /Lectern/);
+    assert.strictEqual(translate('xx', 'nav.home'), 'Home', 'idioma desconhecido cai no inglês');
+    assert.deepStrictEqual(['pt-PT', 'pt-BR', 'es-MX', 'en-US', 'fr', ''].map(resolveLang), ['pt-BR', 'pt-BR', 'es', 'en', 'en', 'en']);
+  });
+
+  await ok('i18n: mensagens do backend seguem o idioma escolhido', () => {
+    const s = new Store(path.join(tmp, 'lang'), null);
+    const d = new DriveService({ store: s, dataDir: path.join(tmp, 'lang') });
+    s.data.settings.lang = 'es';
+    assert.throws(() => d.saveCredentials('x', 'GOCSPX-1234567'), /Client ID inválido: termina/);
+    s.data.settings.lang = 'pt-BR';
+    assert.throws(() => d.saveCredentials('x', 'GOCSPX-1234567'), /ele termina/);
+  });
+
+  const store = new Store(path.join(tmp, 'srv'), null);
+  const tg = new TelegramService({ store, dataDir: path.join(tmp, 'srv') });
+  tg.client = mockClient;
+  tg._msgCache.set('c1:7', { t: Date.now(), m: fakeMsg });
+  const srv = createMediaServer(tg);
+  const base = await srv.start();
+  const url = `${base}/v/c1/7`;
+
+  const cases = [
+    ['sem Range (arquivo todo)', undefined, 0, DATA.length - 1, 200],
+    ['bytes=0-99', 'bytes=0-99', 0, 99, 206],
+    ['começo não alinhado', 'bytes=1000-5000', 1000, 5000, 206],
+    ['cruza fronteira de chunk', `bytes=${REQ - 10}-${REQ + 10}`, REQ - 10, REQ + 10, 206],
+    ['meio do arquivo', `bytes=${REQ * 2 + 777}-${REQ * 3 + 5}`, REQ * 2 + 777, REQ * 3 + 5, 206],
+    ['até o fim', `bytes=${DATA.length - 500}-`, DATA.length - 500, DATA.length - 1, 206],
+    ['sufixo (últimos 321 bytes)', 'bytes=-321', DATA.length - 321, DATA.length - 1, 206],
+    ['fim além do tamanho', `bytes=${DATA.length - 10}-${DATA.length + 999}`, DATA.length - 10, DATA.length - 1, 206],
+  ];
+  for (const [name, range, s, e, status] of cases) {
+    await ok(`stream: ${name}`, async () => {
+      const r = await get(url, range ? { Range: range } : {});
+      assert.strictEqual(r.status, status);
+      assert.strictEqual(r.body.length, e - s + 1);
+      assert.ok(r.body.equals(DATA.subarray(s, e + 1)), 'conteúdo difere');
+      if (status === 206) assert.strictEqual(r.headers['content-range'], `bytes ${s}-${e}/${DATA.length}`);
+    });
+  }
+
+
+  await ok('stream: pedaços em cache não são baixados de novo', async () => {
+    let calls = 0;
+    const counting = { iterDownload: (o) => { calls++; return mockClient.iterDownload(o); } };
+    tg.client = counting;
+    tg._chunks.clear(); tg._chunkBytes = 0;
+    const a = await get(url, { Range: `bytes=0-${REQ * 3 - 1}` });
+    assert.ok(a.body.equals(DATA.subarray(0, REQ * 3)));
+    assert.strictEqual(calls, 3);
+    const b = await get(url, { Range: `bytes=${REQ + 5}-${REQ * 2 + 5}` });
+    assert.ok(b.body.equals(DATA.subarray(REQ + 5, REQ * 2 + 6)));
+    assert.strictEqual(calls, 3, 'não deveria baixar de novo');
+    tg.client = mockClient;
+  });
+
+  await ok('Range inválido retorna 416', async () => {
+    const r = await get(url, { Range: `bytes=${DATA.length + 5}-` });
+    assert.strictEqual(r.status, 416);
+  });
+
+  await ok('rejeita token errado e Host estranho', async () => {
+    const r = await get(base.replace(/\/[0-9a-f]{32}$/, '/deadbeef') + '/v/c1/7');
+    assert.strictEqual(r.status, 404);
+    const r2 = await get(url, { Host: 'evil.example.com' });
+    assert.strictEqual(r2.status, 403);
+  });
+
+  await ok('retoma após FILE_REFERENCE_EXPIRED', async () => {
+    let calls = 0;
+    const flaky = { iterDownload: (o) => { if (calls++ === 0) return (async function* () { throw new Error('FILE_REFERENCE_EXPIRED'); })(); return mockClient.iterDownload(o); } };
+    tg.client = flaky;
+    tg.getMessage = async () => fakeMsg;
+    tg._chunks.clear(); tg._chunkBytes = 0;
+    const r = await get(url, { Range: 'bytes=100-200' });
+    assert.ok(r.body.equals(DATA.subarray(100, 201)));
+    assert.strictEqual(calls, 2);
+  });
+
+
+  // ---------------- Google Drive (respostas do Google simuladas)
+  const VIDEO = crypto.randomBytes(300000);
+  const FOLDER_MT = 'application/vnd.google-apps.folder';
+  const tree = {
+    ROOT: [
+      { id: 'v2', name: 'Aula 10 - Fim.mp4', mimeType: 'video/mp4', size: '300000', thumbnailLink: 'https://lh3.example/t2=s220', videoMediaMetadata: { durationMillis: '61000' } },
+      { id: 'v1', name: 'Aula 2 - Começo.mp4', mimeType: 'video/mp4', size: '300000' },
+      { id: 'm2', name: 'Módulo 2', mimeType: FOLDER_MT },
+      { id: 'm1', name: 'Módulo 1', mimeType: FOLDER_MT },
+      { id: 'pdf', name: 'apostila.pdf', mimeType: 'application/pdf', size: '1234' },
+      { id: 'gdoc', name: 'Notas', mimeType: 'application/vnd.google-apps.document' },
+    ],
+    m1: [
+      { id: 'v3', name: 'intro.mp4', mimeType: 'video/mp4', size: '300000', capabilities: { canDownload: false } },
+      { id: 'sc', name: 'Extras (atalho)', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'ex', targetMimeType: FOLDER_MT } },
+    ],
+    m2: [{ id: 'z', name: 'arquivos.zip', mimeType: 'application/zip', size: '99' }],
+    ex: [{ id: 'v4', name: 'bonus.mkv', mimeType: 'video/x-matroska', size: '10' }],
+  };
+  const calls = [];
+  let accessOk = 'tok1';
+  const fakeFetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ url: u, opts });
+    const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+    if (u.href === 'https://oauth2.googleapis.com/token') {
+      const p = new URLSearchParams(String(opts.body));
+      if (p.get('grant_type') === 'authorization_code') return json({ access_token: 'tok1', refresh_token: 'rt1', expires_in: 3600, _p: [...p] });
+      if (p.get('refresh_token') === 'revogado') return json({ error: 'invalid_grant' }, 400);
+      accessOk = 'tok2';
+      return json({ access_token: 'tok2', expires_in: 3600 });
+    }
+    if ((opts.headers || {}).Authorization !== `Bearer ${accessOk}`) return json({ error: { message: 'Invalid Credentials' } }, 401);
+    if (u.pathname === '/drive/v3/about') return json({ user: { emailAddress: 'eu@exemplo.com' } });
+    if (u.pathname === '/drive/v3/files') {
+      const qq = u.searchParams.get('q');
+      if (qq.startsWith('sharedWithMe')) return json({ files: [{ id: 'sh1', name: 'Curso compartilhado', mimeType: FOLDER_MT }] });
+      // consultas em lote: "('a' in parents or 'b' in parents)"
+      const ids = [...qq.matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
+      return json({ files: ids.flatMap((id) => (tree[id] || []).map((x) => ({ ...x, parents: [id] }))) });
+    }
+    if (u.pathname.startsWith('/drive/v3/files/') && u.searchParams.get('alt') === 'media') {
+      const m = /bytes=(\d+)-(\d*)/.exec((opts.headers || {}).Range || '');
+      const s = m ? Number(m[1]) : 0;
+      const e = m && m[2] ? Number(m[2]) : VIDEO.length - 1;
+      if (u.pathname.endsWith('/v3')) return json({ error: { errors: [{ reason: 'cannotDownloadFile' }] } }, 403);
+      return new Response(VIDEO.subarray(s, e + 1), {
+        status: m ? 206 : 200,
+        headers: { 'content-type': 'video/mp4', 'content-length': String(e - s + 1), ...(m ? { 'content-range': `bytes ${s}-${e}/${VIDEO.length}` } : {}) },
+      });
+    }
+    return json({ error: { message: 'não simulado ' + u.href } }, 404);
+  };
+
+  const dstore = new Store(path.join(tmp, 'drive'), null);
+  dstore.save = () => {};
+  const drive = new DriveService({ store: dstore, dataDir: path.join(tmp, 'drive'), fetchImpl: fakeFetch });
+
+  await ok('drive: valida credenciais', () => {
+    assert.throws(() => drive.saveCredentials('abc', 'GOCSPX-123456'), /Client ID/);
+    drive.saveCredentials('123-abc.apps.googleusercontent.com', 'GOCSPX-segredo123');
+    assert.ok(drive.hasCredentials());
+    assert.ok(!drive.connected());
+  });
+
+  await ok('drive: login OAuth no navegador com PKCE', async () => {
+    drive.openBrowser = (authUrl) => {
+      const a = new URL(authUrl);
+      assert.strictEqual(a.searchParams.get('scope'), 'https://www.googleapis.com/auth/drive.readonly');
+      assert.strictEqual(a.searchParams.get('code_challenge_method'), 'S256');
+      drive._challenge = a.searchParams.get('code_challenge');
+      // simula o Google redirecionando o navegador de volta ao app
+      get(`${a.searchParams.get('redirect_uri')}/?state=${a.searchParams.get('state')}&code=CODE123`);
+    };
+    const st = await drive.connect();
+    assert.ok(st.connected);
+    assert.strictEqual(st.email, 'eu@exemplo.com');
+    assert.strictEqual(dstore.getSecret('gRefresh'), 'rt1');
+    const tokCall = calls.find((c) => c.url.href.includes('oauth2') && String(c.opts.body).includes('authorization_code'));
+    const verifier = new URLSearchParams(String(tokCall.opts.body)).get('code_verifier');
+    const expected = crypto.createHash('sha256').update(verifier).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    assert.strictEqual(drive._challenge, expected, 'code_verifier não bate com o code_challenge');
+  });
+
+  await ok('drive: login rejeita retorno com state errado', async () => {
+    const d2 = new DriveService({ store: dstore, dataDir: path.join(tmp, 'drive'), fetchImpl: fakeFetch });
+    let redirect;
+    d2.openBrowser = (authUrl) => { redirect = new URL(authUrl).searchParams.get('redirect_uri'); };
+    const p = d2.connect({ timeoutMs: 400 });
+    await new Promise((r) => setTimeout(r, 50));
+    const r = await get(`${redirect}/?state=errado&code=X`);
+    assert.match(r.body.toString(), /Invalid link/);
+    await assert.rejects(p, /Timed out/);
+  });
+
+  await ok('drive: "Compartilhados comigo" lista só pastas', async () => {
+    const r = await drive.browse('shared');
+    assert.deepStrictEqual(r.map((x) => x.name), ['Curso compartilhado']);
+    const root = await drive.browse('m1');
+    assert.deepStrictEqual(root.map((x) => [x.kind, x.name]), [['folder', 'Extras (atalho)'], ['video', 'intro.mp4']]);
+    assert.strictEqual(root[0].id, 'ex', 'atalho de pasta aponta para a pasta real');
+  });
+
+  await ok('drive: pasta vira módulo (aulas em ordem, seções, materiais)', async () => {
+    drive.addFolder('ROOT', 'Meu Curso');
+    const courses = drive.listCourses();
+    assert.deepStrictEqual(courses.map((c) => [c.id, c.title, c.source]), [['gd:ROOT', 'Meu Curso', 'drive']]);
+    const lessons = await drive.getLessons('gd:ROOT');
+    assert.deepStrictEqual(lessons.map((l) => l.fileName), ['Aula 2 - Começo.mp4', 'Aula 10 - Fim.mp4', 'intro.mp4', 'bonus.mkv']);
+    assert.deepStrictEqual(lessons.map((l) => l.section), ['', '', 'Módulo 1', 'Módulo 1']);
+    assert.strictEqual(lessons[3].sub, 'Extras (atalho)');
+    assert.strictEqual(lessons[1].duration, 61);
+    assert.strictEqual(lessons[2].blocked, true);
+    assert.deepStrictEqual(lessons.map((l) => l.order), [0, 1, 2, 3]);
+    const mats = await drive.getMaterials('gd:ROOT');
+    assert.deepStrictEqual(mats.map((m) => m.fileName), ['apostila.pdf', 'arquivos.zip'], 'Docs nativos ficam de fora');
+  });
+
+  await ok('drive: pasta com 100 subpastas é lida em paralelo, completa e em ordem', async () => {
+    tree.BIG = Array.from({ length: 100 }, (_, i) => ({ id: 'f' + i, name: 'Módulo ' + (i + 1), mimeType: FOLDER_MT }));
+    for (let i = 0; i < 100; i++) tree['f' + i] = [{ id: 'bv' + i, name: 'aula.mp4', mimeType: 'video/mp4', size: '1' }];
+    drive.addFolder('BIG', 'Curso grande');
+    const before = calls.filter((c) => c.url.pathname === '/drive/v3/files').length;
+    const progress = [];
+    const onEv = (e) => { if (e.type === 'drive-progress') progress.push(e); };
+    drive.on('event', onEv);
+    const lessons = await drive.getLessons('gd:BIG');
+    drive.off('event', onEv);
+    const used = calls.filter((c) => c.url.pathname === '/drive/v3/files').length - before;
+    assert.strictEqual(lessons.length, 100);
+    assert.deepStrictEqual(lessons.slice(0, 3).map((l) => l.section), ['Módulo 1', 'Módulo 2', 'Módulo 3']);
+    assert.strictEqual(lessons[99].section, 'Módulo 100', 'ordem natural das pastas');
+    assert.strictEqual(used, 101, 'uma consulta por pasta');
+    assert.ok(progress.length && progress[progress.length - 1].videos === 100);
+  });
+
+  await ok('drive: pasta invólucro ("Cursos") não vira módulo único', async () => {
+    tree.WRAP = [{ id: 'cur', name: 'Cursos', mimeType: FOLDER_MT }, { id: 'leia', name: 'LEIA.pdf', mimeType: 'application/pdf', size: '5' }];
+    tree.cur = [{ id: 'ca', name: '01 - Python', mimeType: FOLDER_MT }, { id: 'cb', name: '02 - SQL', mimeType: FOLDER_MT }];
+    tree.ca = [{ id: 'p1', name: 'a.mp4', mimeType: 'video/mp4', size: '1' }];
+    tree.cb = [{ id: 's1', name: 'b.mp4', mimeType: 'video/mp4', size: '1' }];
+    drive.addFolder('WRAP', 'Pacote');
+    const lessons = await drive.getLessons('gd:WRAP');
+    assert.deepStrictEqual(lessons.map((l) => l.section), ['01 - Python', '02 - SQL']);
+  });
+
+  await ok('drive: pacote de cursos vira categorias com módulos', async () => {
+    tree.PACK = [{ id: 'k1', name: 'Cursos', mimeType: FOLDER_MT }, { id: 'k2', name: 'Trilhas', mimeType: FOLDER_MT }];
+    tree.k1 = [{ id: 'k1a', name: '01 - Dash', mimeType: FOLDER_MT }, { id: 'k1b', name: '02 - Pandas', mimeType: FOLDER_MT }];
+    tree.k2 = [{ id: 'k2a', name: 'Trilha IA', mimeType: FOLDER_MT }];
+    tree.k1a = [{ id: 'd1', name: '1 Intro - Catálogo no Telegram @canal.mp4', mimeType: 'video/mp4', size: '1' }, { id: 'k1aa', name: 'Projeto 1', mimeType: FOLDER_MT }];
+    tree.k1aa = [{ id: 'd2', name: 'p.mp4', mimeType: 'video/mp4', size: '1' }];
+    tree.k1b = [{ id: 'd3', name: 'x.mp4', mimeType: 'video/mp4', size: '1' }];
+    tree.k2a = [{ id: 'd4', name: 'y.mp4', mimeType: 'video/mp4', size: '1' }];
+    drive.addFolder('PACK', 'Pacote 2026');
+    const ls = await drive.getLessons('gd:PACK');
+    assert.deepStrictEqual(ls.map((l) => [l.cat, l.section, l.sub]), [['Cursos', '01 - Dash', ''], ['Cursos', '01 - Dash', 'Projeto 1'], ['Cursos', '02 - Pandas', ''], ['Trilhas', 'Trilha IA', '']]);
+  });
+
+  await ok('drive: renova token vencido (401) e repete', async () => {
+    drive._token = { access: 'velho', exp: Date.now() + 3600000 };
+    const r = await drive.browse('shared');
+    assert.strictEqual(r.length, 1);
+    assert.strictEqual(drive._token.access, 'tok2');
+  });
+
+  await ok('drive: streaming com Range pelo servidor local', async () => {
+    const dsrv = createMediaServer(tg, drive);
+    const dbase = await dsrv.start();
+    const r = await get(`${dbase}/v/${encodeURIComponent('gd:ROOT')}/v1`, { Range: 'bytes=1000-1999' });
+    assert.strictEqual(r.status, 206);
+    assert.strictEqual(r.headers['content-range'], `bytes 1000-1999/${VIDEO.length}`);
+    assert.ok(r.body.equals(VIDEO.subarray(1000, 2000)));
+    const b = await get(`${dbase}/v/${encodeURIComponent('gd:ROOT')}/v3`, { Range: 'bytes=0-' });
+    assert.strictEqual(b.status, 403, 'download bloqueado pelo dono');
+    dsrv.stop();
+  });
+
+  await ok('drive: token revogado desconecta e avisa', async () => {
+    dstore.setSecret('gRefresh', 'revogado');
+    drive._token = null;
+    let ev = null;
+    drive.once('event', (e) => { ev = e; });
+    await assert.rejects(drive.browse('shared'), /expired/);
+    assert.strictEqual(ev && ev.type, 'drive-disconnected');
+    assert.ok(!drive.connected());
+  });
+
+  srv.stop();
+  console.log(`\n${passed} testes passaram`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+})();
