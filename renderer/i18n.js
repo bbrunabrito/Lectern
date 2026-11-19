@@ -96,6 +96,8 @@ const STRINGS = {
     'prog.coursesDone': 'courses completed',
     'prog.byCourse': 'Your progress by course',
     'prog.empty': "You haven't started any course yet.",
+    'prog.dismiss': 'Remove from In progress',
+    'prog.dismissed': '"{name}" removed from In progress. Your progress is kept, and it comes back if you watch it again.',
 
     // Google Drive
     'drive.root': 'My Drive',
@@ -295,6 +297,8 @@ const STRINGS = {
     'prog.coursesDone': 'cursos completados',
     'prog.byCourse': 'Tu progreso por curso',
     'prog.empty': 'Aún no has empezado ningún curso.',
+    'prog.dismiss': 'Quitar de En curso',
+    'prog.dismissed': '"{name}" se quitó de En curso. Tu progreso se mantiene y vuelve si lo ves de nuevo.',
     'drive.root': 'Mi unidad',
     'drive.shared': 'Compartidos conmigo',
     'drive.drives': 'Unidades compartidas',
@@ -488,6 +492,8 @@ const STRINGS = {
     'prog.coursesDone': 'cursos concluídos',
     'prog.byCourse': 'Seu progresso por curso',
     'prog.empty': 'Você ainda não começou nenhum curso.',
+    'prog.dismiss': 'Remover de Em andamento',
+    'prog.dismissed': '"{name}" saiu de Em andamento. O progresso continua salvo e o curso volta se você assistir de novo.',
     'drive.root': 'Meu Drive',
     'drive.shared': 'Compartilhados comigo',
     'drive.drives': 'Drives compartilhados',

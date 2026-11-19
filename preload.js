@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   getMaterials: (courseId) => call('getMaterials', courseId),
   prefetch: (courseId, lessonId) => call('prefetch', courseId, lessonId),
   getProgress: () => call('getProgress'),
+  dismissCourse: (courseId) => call('dismissCourse', courseId),
   setProgress: (courseId, lessonId, patch) => call('setProgress', courseId, lessonId, patch),
   getNote: (courseId, lessonId) => call('getNote', courseId, lessonId),
   setNote: (courseId, lessonId, text) => call('setNote', courseId, lessonId, text),

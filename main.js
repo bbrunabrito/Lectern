@@ -96,7 +96,8 @@ async function boot() {
   h('driveBrowse', (where) => drive.browse(where));
   h('driveAddFolder', (id, name) => drive.addFolder(id, name));
   h('driveRemoveFolder', (id) => drive.removeFolder(id));
-  h('getProgress',() => ({ progress: store.getProgress(), last: store.data.last }));
+  h('getProgress', () => ({ progress: store.getProgress(), last: store.data.last, dismissed: store.data.dismissed }));
+  h('dismissCourse', (courseId) => store.dismissCourse(courseId));
   h('setProgress', (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch));
   h('getNote', (courseId, lessonId) => store.getNote(courseId, lessonId));
   h('setNote', (courseId, lessonId, text) => store.setNote(courseId, lessonId, text));

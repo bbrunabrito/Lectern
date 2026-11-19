@@ -83,6 +83,16 @@ function get(url, headers = {}) {
     assert.strictEqual(s2.data.settings.autoNext, true);
   });
 
+  await ok('Store: remover de Em andamento mantém o progresso', () => {
+    const s = new Store(path.join(tmp, 'dis'), null);
+    s.setProgress('c9', '1', { pos: 30, dur: 100, done: true });
+    const at = s.dismissCourse('c9');
+    s.flush();
+    const s2 = new Store(path.join(tmp, 'dis'), null);
+    assert.strictEqual(s2.data.dismissed.c9, at);
+    assert.strictEqual(s2.getProgress().c9['1'].done, true, 'progresso continua salvo');
+  });
+
 
   await ok('índice: reconhece mensagem de índice e ignora fixados comuns', () => {
     const ix = ['Clique aqui para ver o Menu.', '', 'Documents', '#Doc001', '', '= 01 VÍDEO OBRIGATÓRIO', '#F001', '', '= 02 O Método GUIA', '== Os Fundamentos', '#F002 #F003 #F004'].join('\n');

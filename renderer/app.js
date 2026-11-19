@@ -7,7 +7,7 @@ const enc = encodeURIComponent;
 document.addEventListener('error', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.remove(); }, true);
 
 const state = {
-  base: '', settings: {}, courses: [], progress: {}, last: null, me: null, drive: null,
+  base: '', settings: {}, courses: [], progress: {}, dismissed: {}, last: null, me: null, drive: null,
   query: '', tab: 'all',
   view: null, // {type:'home'|'courses'|'progress'} | {type:'course', ...} | {type:'drive', ...}
 };
@@ -68,6 +68,7 @@ const I = {
   lock: '<svg viewBox="0 0 24 24" style="stroke-width:2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M18 6 9 12l9 6zM6 6v12"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>',
+  close: '<svg viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   folder: '<svg viewBox="0 0 24 24" style="width:44px;height:44px;stroke-width:1.4"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 const BAR_COLORS = ['var(--ok)', 'var(--purple)', 'var(--accent)', 'var(--orange)'];
@@ -124,7 +125,8 @@ function courseProgress(c) {
   const done = vals.filter((x) => x.done).length;
   const total = c.count || 0;
   const lastAt = vals.reduce((m, x) => Math.max(m, x.updated || 0), 0);
-  return { done, total, pct: total ? Math.min(100, Math.round((done / total) * 100)) : 0, started: vals.length > 0, lastAt };
+  const hidden = (state.dismissed[c.id] || 0) >= lastAt; // removed from "In progress" and not watched since
+  return { done, total, pct: total ? Math.min(100, Math.round((done / total) * 100)) : 0, started: vals.length > 0 && !hidden, lastAt };
 }
 
 // Groups lessons into modules (index sections / Drive subfolders), in order of appearance.
@@ -264,7 +266,7 @@ async function loadCourses() {
   $('#content').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   try {
     const [courses, prog] = await Promise.all([api.listCourses(), api.getProgress()]);
-    state.courses = courses; state.progress = prog.progress; state.last = prog.last;
+    state.courses = courses; state.progress = prog.progress; state.last = prog.last; state.dismissed = prog.dismissed || {};
     const pending = courses.filter((c) => c.index == null).length;
     state.scan = pending ? { done: 0, total: pending } : null;
   } catch (e) { toast(t('err.loadChannels', { msg: e.message }), 6000); }
@@ -374,8 +376,9 @@ function renderRail() {
     <div class="rail-sec"><div class="head"><h3>${esc(t('rail.numbers'))}</h3></div>
       <div class="stats"><div class="stat"><b>${act.lessonsDone}</b><span>${esc(t('rail.lessonsWatched'))}</span></div><div class="stat"><b>${Math.round(act.secs / 3600)}h</b><span>${esc(t('rail.studyHours'))}</span></div><div class="stat"><b>${prog.length}</b><span>${esc(t('rail.inProgressN'))}</span></div></div></div>
     <div class="rail-sec"><div class="head"><h3>${esc(t('rail.inProgress'))}</h3><a data-go="progress">${esc(t('rail.seeAll'))} ${I.chevR}</a></div>
-      <div class="rbox lp">${prog.slice(0, 5).map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span>${p.pct}%</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 3)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('') || `<p class="muted tiny" style="margin:0">${esc(t('rail.empty'))}</p>`}</div></div>`;
+      <div class="rbox lp">${prog.slice(0, 5).map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span class="r">${p.pct}%${dismissBtn(c)}</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 3)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('') || `<p class="muted tiny" style="margin:0">${esc(t('rail.empty'))}</p>`}</div></div>`;
   $$('#rail [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
+  bindDismiss($('#rail'));
   $$('#rail [data-go]').forEach((el) => el.onclick = () => go(el.dataset.go));
 }
 
@@ -403,8 +406,24 @@ function courseCard(c) {
 
 function resumeCard(c, p) {
   return `<div class="rcard" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
-    <div class="top"><span class="pill">${c.source === 'drive' ? 'Drive' : 'Telegram'}</span><span class="pill accent">${p.pct}%</span></div>
+    <div class="top"><span class="pill">${c.source === 'drive' ? 'Drive' : 'Telegram'}</span><span class="spacer"></span><span class="pill accent">${p.pct}%</span>${dismissBtn(c)}</div>
     <div class="bottom"><b>${esc(courseTitle(c))}</b><small>${esc(t('resume.done', { done: p.done, total: p.total }))}</small><div class="thin"><i style="width:${p.pct}%"></i></div></div></div>`;
+}
+
+// "Remove from In progress": hides the course from the in-progress lists without deleting progress.
+function dismissBtn(c) {
+  return `<button class="x-btn" data-dismiss="${esc(c.id)}" title="${esc(t('prog.dismiss'))}" aria-label="${esc(t('prog.dismiss'))}">${I.close}</button>`;
+}
+function bindDismiss(root) {
+  $$('[data-dismiss]', root).forEach((b) => b.onclick = async (e) => {
+    e.stopPropagation(); // don't open the course
+    const id = b.dataset.dismiss;
+    const c = state.courses.find((x) => x.id === id);
+    state.dismissed[id] = Date.now();
+    try { state.dismissed[id] = await api.dismissCourse(id); } catch {}
+    toast(t('prog.dismissed', { name: c ? courseTitle(c) : '' }), 5000);
+    renderPage();
+  });
 }
 
 function scanNote() {
@@ -429,6 +448,7 @@ function renderHome() {
   html += '</div>';
   $('#content').innerHTML = html;
   bindCards();
+  bindDismiss($('#content'));
   $$('#content [data-go]').forEach((a) => a.onclick = () => go(a.dataset.go));
 }
 
@@ -466,10 +486,11 @@ function renderProgress() {
     <div class="stat"><b>${started.filter((x) => x.p.pct < 100).length}</b><span>${esc(t('prog.coursesDoing'))}</span></div>
     <div class="stat"><b>${started.filter((x) => x.p.pct === 100).length}</b><span>${esc(t('prog.coursesDone'))}</span></div></div>`;
   html += `<div class="sec-head"><h2>${esc(t('prog.byCourse'))}</h2></div>`;
-  html += started.length ? `<div class="rbox lp">${started.map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span>${p.done}/${p.total} · ${p.pct}%</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 2)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('')}</div>`
+  html += started.length ? `<div class="rbox lp">${started.map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span class="r">${p.done}/${p.total} · ${p.pct}%${dismissBtn(c)}</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 2)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('')}</div>`
     : `<div class="empty">${esc(t('prog.empty'))}</div>`;
   $('#content').innerHTML = html;
   $$('#content [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
+  bindDismiss($('#content'));
 }
 
 // ---------- Google Drive (folders become courses)

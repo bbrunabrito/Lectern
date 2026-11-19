@@ -20,6 +20,7 @@ class Store {
       notes: d.notes || {}, // {courseId: {lessonId: text}}
       lessons: d.lessons || {}, // {courseId: {maxId, items, syncedAt}}
       counts: d.counts || {}, // {courseId: {n, at}}
+      dismissed: d.dismissed || {}, // {courseId: timestamp} — retirado de "Em andamento" (o progresso continua salvo)
       drive: d.drive || { folders: [] }, // {folders: [{id, name}], email} — pastas do Google Drive adicionadas
       index: d.index || {}, // {courseId: {ok, at, text}} — canal tem mensagem de índice do curso?
       last: d.last || null, // {courseId, lessonId, updated}
@@ -81,6 +82,13 @@ class Store {
   }
 
   getProgress() { return this.data.progress; }
+
+  // Tira o curso de "Em andamento" sem apagar o progresso; volta sozinho se a pessoa assistir de novo.
+  dismissCourse(courseId) {
+    this.data.dismissed[courseId] = Date.now();
+    this.save();
+    return this.data.dismissed[courseId];
+  }
 
   // ---- anotações
   setNote(courseId, lessonId, text) {
