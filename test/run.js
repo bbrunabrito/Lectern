@@ -11,9 +11,22 @@ const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
 const { DriveService } = require('../src/drive');
 const { isIndexText, parseIndex, lessonTag } = require('../src/course-index');
+const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../src/movies');
 const { STRINGS, translate, resolveLang } = require('../renderer/i18n');
 
 let passed = 0;
+const MOVIE = `Missão No Mar Vermelho
+
+📆 Ano: 2019
+
+📣 Áudio: DUB
+
+✍️ Gênero: #Drama #Suspense
+
+🧑‍💻 Sinopse: Agentes disfarçados abrem um hotel falso.
+
+Filme aqui em baixo`;
+
 const ok = (name, fn) => Promise.resolve().then(fn).then(() => { passed++; console.log('✓', name); }, (e) => { console.error('✗', name, '\n', e); process.exitCode = 1; });
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'telecursos-'));
@@ -396,3 +409,55 @@ function get(url, headers = {}) {
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });
 })();
+
+ok('filmes: reconhece e lê o post', () => {
+  assert.ok(isMoviePost(MOVIE));
+  assert.ok(!isMoviePost('Bom dia pessoal'));
+  const m = parseMoviePost(MOVIE);
+  assert.strictEqual(m.title, 'Missão No Mar Vermelho');
+  assert.strictEqual(m.year, '2019');
+  assert.strictEqual(m.audio, 'DUB');
+  assert.deepStrictEqual(m.genres, ['Drama', 'Suspense']);
+  assert.ok(m.plot.startsWith('Agentes'));
+});
+ok('filmes: liga cada vídeo ao post anterior', () => {
+  const r = matchPosts([{ id: 1, text: 'a' }, { id: 3, text: 'b' }], [2, 4, 5]);
+  assert.strictEqual(r.get(2).id, 1);
+  assert.strictEqual(r.get(4).id, 3);
+  assert.ok(!r.has(5));
+});
+
+ok('séries: lê temporada e episódio das legendas', () => {
+  const a = parseEpisode('Chaotic T02 E26 Dublado');
+  assert.strictEqual(episodeSection(a), 'Chaotic · Temporada 2');
+  assert.strictEqual(episodeTitle(a), 'Episódio 26 · Dublado');
+  const b = parseEpisode('🇧🇷 | Dublado • 2ª Temporada Episódio 08 @Canal');
+  assert.strictEqual(episodeSection(b), 'Temporada 2');
+  assert.strictEqual(b.episode, 8);
+  assert.strictEqual(parseEpisode('Batman: A Queda do Morcego - Parte 1 (2026) 1080p'), null);
+});
+ok('biblioteca: canal sem marca continua como antes', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'lib-')));
+  const tg = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(tg._isLibrary('1'), false);
+  tg.setLibrary('1', true);
+  assert.strictEqual(tg._isLibrary('1'), true);
+  tg.setLibrary('1', false);
+  assert.strictEqual(tg._isLibrary('1'), false);
+});
+
+ok('sync: junta progresso, anotações, último e biblioteca sem perder nada', () => {
+  const { mergeState } = require('../src/sync');
+  const local = { progress: { a: { 1: { pos: 50, updated: 100 }, 2: { pos: 5, updated: 300 } } }, notes: { a: { 1: 'local' } }, last: { courseId: 'a', lessonId: 2, updated: 300 }, dismissed: { x: 10 }, library: { a: true } };
+  const remote = { progress: { a: { 1: { pos: 90, updated: 200 }, 3: { pos: 1, updated: 50 } } }, notes: { a: { 1: 'nuvem', 2: 'só nuvem' } }, last: { courseId: 'a', lessonId: 1, updated: 200 }, dismissed: { x: 20 }, library: { b: true } };
+  const m = mergeState(local, remote, 0, 10);
+  assert.strictEqual(m.progress.a[1].pos, 90); // nuvem mais nova
+  assert.strictEqual(m.progress.a[2].pos, 5); // só local
+  assert.strictEqual(m.progress.a[3].pos, 1); // só nuvem
+  assert.strictEqual(m.last.lessonId, 2);
+  assert.strictEqual(m.notes.a[1], 'local'); // local mais novo
+  assert.strictEqual(m.notes.a[2], 'só nuvem');
+  assert.strictEqual(m.dismissed.x, 20);
+  assert.deepStrictEqual(m.library, { a: true, b: true });
+  assert.strictEqual(mergeState(local, remote, 99, 10).notes.a[1], 'nuvem');
+});

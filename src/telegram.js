@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { messageToLesson } = require('./lessons');
 const { isIndexText, parseIndex, lessonTag } = require('./course-index');
+const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('./movies');
 const { translate } = require('../renderer/i18n');
 
 const REQ = 512 * 1024; // tamanho de cada requisição ao Telegram (deve dividir 1MB)
@@ -175,8 +176,9 @@ class TelegramService extends EventEmitter {
     this._countQueue = [];
     for (const c of courses) {
       const ix = this.store.data.index[c.id];
-      c.index = ix ? ix.ok : null;
-      const stale = !ix || now - ix.at > (ix.ok ? INDEX_YES_TTL : INDEX_NO_TTL);
+      c.library = this._isLibrary(c.id);
+      c.index = c.library ? true : ix ? ix.ok : null;
+      const stale = !c.library && (!ix || now - ix.at > (ix.ok ? INDEX_YES_TTL : INDEX_NO_TTL));
       if (stale) this._indexQueue.push(c.id);
       const cached = this.store.data.counts[c.id];
       c.count = cached ? cached.n : null;
@@ -214,6 +216,43 @@ class TelegramService extends EventEmitter {
     const byId = new Map(around.concat(hits).map((m) => [m.id, m]));
     const parts = [...byId.values()].filter((m) => isText(m) && isIndexText(m.message)).sort((a, b) => a.id - b.id);
     return parts.map((m) => m.message).join('\n');
+  }
+
+  // Canais que o usuário marcou como "biblioteca" (filmes/séries), sem índice de curso.
+  _isLibrary(courseId) {
+    return !!(this.store.data.library && this.store.data.library[courseId]);
+  }
+
+  setLibrary(courseId, on) {
+    const lib = (this.store.data.library ||= {});
+    if (on) lib[courseId] = true; else delete lib[courseId];
+    delete this.store.data.lessons[courseId]; // recalcula títulos e temporadas
+    delete this.store.data.counts[courseId];
+    this.store.save();
+    return !!on;
+  }
+
+  // Associa cada vídeo ao post de texto anterior (título, ano, gênero, sinopse).
+  _applyMoviePosts(courseId, items, posts) {
+    const byVideo = matchPosts(posts, items.map((l) => l.id));
+    for (const l of items) {
+      const p = byVideo.get(l.id);
+      if (!p) {
+        const ep = parseEpisode(l.caption || l.fileName);
+        if (ep) {
+          l.title = episodeTitle(ep);
+          l.section = episodeSection(ep);
+        }
+        continue;
+      }
+      const info = parseMoviePost(p.text);
+      if (info.title) l.title = info.title;
+      l.caption = p.text;
+      l.year = info.year;
+      l.audio = info.audio;
+      l.genres = info.genres;
+      l.section = info.genres[0] || '';
+    }
   }
 
   async _checkIndex(courseId) {
@@ -323,6 +362,15 @@ class TelegramService extends EventEmitter {
       fresh.push(l);
       this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
       if (m.id > maxId) maxId = m.id;
+    }
+    if (this._isLibrary(courseId) && fresh.length) {
+      // Posts de texto (título/sinopse) entre as mensagens novas, para descrever cada vídeo.
+      const posts = [];
+      const lo = Math.min(...fresh.map((l) => l.id));
+      for await (const m of this.client.iterMessages(peer, { limit: 50000, minId: Math.max(0, lo - 5) })) {
+        if (m && m.message && !(m.media && m.media.document) && isMoviePost(m.message)) posts.push({ id: m.id, text: m.message });
+      }
+      this._applyMoviePosts(courseId, fresh, posts);
     }
     const seen = new Set(items.map((l) => l.id));
     for (const l of fresh) if (!seen.has(l.id)) items.push(l);

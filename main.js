@@ -5,6 +5,7 @@ const { Store } = require('./src/store');
 const { TelegramService } = require('./src/telegram');
 const { createMediaServer } = require('./src/server');
 const { DriveService, isDriveId } = require('./src/drive');
+const { SyncService } = require('./src/sync');
 const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 // The app used to be called "TeleCursos": keep the user's data (session, progress, notes)
@@ -21,7 +22,7 @@ const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, store, tg, drive, media, mediaBase = '';
+let win, store, tg, sync, drive, media, mediaBase = '';
 
 function send(ev) {
   if (win && !win.isDestroyed()) win.webContents.send('event', ev);
@@ -58,6 +59,8 @@ async function boot() {
   // First run: follow the system language (English, Spanish or Brazilian Portuguese).
   if (!store.data.settings.lang) { store.setSettings({ lang: resolveLang(app.getLocale()) }); store.flush(); }
   tg = new TelegramService({ store, dataDir: dir });
+  sync = new SyncService(store);
+  sync.sync().catch(() => {}); // ao abrir: traz o progresso de outros aparelhos (se houver conta)
   tg.on('event', send);
   drive = new DriveService({ store, dataDir: dir, openBrowser: (url) => shell.openExternal(url) });
   drive.on('event', send);
@@ -84,6 +87,11 @@ async function boot() {
   h('me', () => tg.me());
   // Cursos = canais do Telegram com índice + pastas do Google Drive adicionadas.
   h('listCourses', async () => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses() : [])]);
+  h('syncStatus', () => sync.status());
+  h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
+  h('syncSignOut', () => sync.signOut());
+  h('syncNow', () => sync.sync());
+  h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
   h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });

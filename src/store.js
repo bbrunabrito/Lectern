@@ -23,6 +23,8 @@ class Store {
       dismissed: d.dismissed || {}, // {courseId: timestamp} — retirado de "Em andamento" (o progresso continua salvo)
       drive: d.drive || { folders: [] }, // {folders: [{id, name}], email} — pastas do Google Drive adicionadas
       index: d.index || {}, // {courseId: {ok, at, text}} — canal tem mensagem de índice do curso?
+      sync: d.sync || {}, // {email, lastSync, error} — conta online (sem senha nem tokens)
+      library: d.library || {}, // {courseId: true} — canais marcados como biblioteca de filmes/séries
       last: d.last || null, // {courseId, lessonId, updated}
       settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) },
     };
@@ -43,6 +45,7 @@ class Store {
   save() {
     clearTimeout(this._t);
     this._t = setTimeout(() => this.flush(), 400);
+    if (this.onSave) this.onSave();
   }
 
   flush() {
