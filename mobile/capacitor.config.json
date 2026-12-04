@@ -1,0 +1,8 @@
+{
+  "appId": "app.lectern.mobile.poc",
+  "appName": "Lectern PoC",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

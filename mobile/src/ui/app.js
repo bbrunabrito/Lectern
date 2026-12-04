@@ -1,0 +1,802 @@
+import { mt } from './i18n-mobile.js';
+import { icons } from './icons.js';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
+
+// Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
+const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+let landscape = false;
+const setOrientation = async (land) => {
+  landscape = land;
+  try {
+    if (land) { await ScreenOrientation.lock({ orientation: 'landscape' }); return; }
+    // Fora do player o app é vertical: trava em retrato e depois solta, para respeitar o girar automático do aparelho.
+    await ScreenOrientation.lock({ orientation: 'portrait' });
+    setTimeout(() => ScreenOrientation.unlock().catch(() => {}), 400);
+  } catch { /* sem suporte: o sensor do aparelho decide */ }
+};
+
+const api = window.api;
+const root = document.getElementById('app');
+
+const state = {
+  base: '/sw-video',
+  lang: 'pt',
+  settings: {},
+  sync: {},
+  library: {},
+  courses: [],
+  progress: {},
+  last: null,
+  tab: 'home',
+  homeFilter: 'all',
+  kindFilter: 'all',
+  coursesFilter: 'all',
+  coursesQuery: '',
+  libQuery: '',
+  activeCourse: null,
+  activeSection: null,
+  lessons: [],
+  materials: [],
+  playerLesson: null,
+  loginStep: 1,
+  loginKind: 'phone',
+  loginHint: '',
+  loginErr: '',
+  loginBusy: false,
+};
+
+const t = (key, vars) => mt(state.lang, key, vars);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = (sec) => {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+};
+
+function coursePct(courseId) {
+  const p = state.progress[courseId] || {};
+  const vals = Object.values(p);
+  if (!vals.length) return 0;
+  const done = vals.filter((x) => x.done).length;
+  return Math.round((done / vals.length) * 100);
+}
+
+function avatarUrl(courseId, big = true) {
+  return `${state.base}/${big ? 'A' : 'a'}/${encodeURIComponent(courseId)}`;
+}
+
+async function loadData() {
+  const [st, prog] = await Promise.all([api.state(), api.getProgress()]);
+  state.base = st.base || '/sw-video';
+  state.settings = st.settings || {};
+  state.lang = state.settings.lang || 'pt';
+  state.sync = st.sync || {};
+  state.library = st.library || {};
+  state.progress = prog.progress || {};
+  state.last = prog.last || null;
+  try {
+    state.courses = await api.listCourses();
+  } catch (err) {
+    console.warn('listCourses failed:', err);
+    state.courses = [];
+  }
+}
+
+async function boot() {
+  const st = await api.state();
+  state.base = st.base || '/sw-video';
+  state.settings = st.settings || {};
+  state.lang = state.settings.lang || 'pt';
+
+  if (!st.hasCredentials) {
+    state.loginStep = 1;
+    renderLogin();
+    return;
+  }
+
+  const ok = await api.init();
+  if (ok) {
+    await loadData();
+    render();
+  } else {
+    state.loginStep = 2;
+    state.loginKind = 'phone';
+    renderLogin();
+    api.login();
+  }
+}
+
+api.onEvent(async (ev) => {
+  if (ev.type === 'course-index' || ev.type === 'course-count') {
+    const c = state.courses.find((x) => x.id === ev.id);
+    if (c) {
+      if (ev.type === 'course-index') c.index = ev.ok;
+      else c.count = ev.count;
+      if (state.tab === 'home' || state.tab === 'courses' || state.tab === 'libraries') { clearTimeout(state._evT); state._evT = setTimeout(render, 400); }
+    }
+    return;
+  }
+  if (ev.type === 'login-ask') {
+    state.loginBusy = false;
+    state.loginStep = ev.kind === 'phone' ? 2 : 3;
+    state.loginKind = ev.kind;
+    state.loginHint = ev.hint || '';
+    renderLogin();
+  } else if (ev.type === 'login-error') {
+    state.loginBusy = false;
+    state.loginErr = ev.message || 'Error';
+    renderLogin();
+  } else if (ev.type === 'login-failed') {
+    state.loginBusy = false;
+    state.loginErr = ev.message || 'Failed';
+    state.loginStep = 2;
+    state.loginKind = 'phone';
+    renderLogin();
+    api.login();
+  } else if (ev.type === 'login-done') {
+    state.loginBusy = false;
+    await loadData();
+    render();
+  }
+});
+
+function renderLogin() {
+  root.innerHTML = `
+    <div class="m-app no-tabs m-page">
+      <div class="m-logo" style="margin-bottom:20px"><span class="m-logo-mark">${icons.play(20)}</span> Lectern</div>
+      <div class="m-steps">
+        <div class="m-step ${state.loginStep >= 1 ? 'active' : ''}"></div>
+        <div class="m-step ${state.loginStep >= 2 ? 'active' : ''}"></div>
+        <div class="m-step ${state.loginStep >= 3 ? 'active' : ''}"></div>
+      </div>
+      <h1 class="m-title">${t('m.login.title')}</h1>
+      <div class="m-stack">
+        ${state.loginStep === 1 ? `
+          <input id="l-api-id" class="m-input" inputmode="numeric" placeholder="API ID (ex: 12345678)">
+          <input id="l-api-hash" class="m-input" placeholder="API Hash">
+        ` : state.loginKind === 'phone' ? `
+          <input id="l-val" class="m-input" type="tel" placeholder="${t('m.login.phonePh')}">
+        ` : state.loginKind === 'code' ? `
+          <input id="l-val" class="m-input" inputmode="numeric" placeholder="${t('m.login.codePh')}">
+        ` : `
+          ${state.loginHint ? `<div class="m-muted">${esc(state.loginHint)}</div>` : ''}
+          <input id="l-val" class="m-input" type="password" placeholder="${t('m.login.pwPh')}">
+        `}
+        <div class="m-err">${esc(state.loginErr)}</div>
+        <button id="l-btn" class="m-btn" ${state.loginBusy ? 'disabled' : ''}>
+          ${state.loginBusy ? t('m.login.connecting') : t('m.login.next')}
+        </button>
+        <p class="m-muted">${t('m.login.privacy')}</p>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('l-btn').onclick = async () => {
+    state.loginErr = '';
+    if (state.loginStep === 1) {
+      const id = document.getElementById('l-api-id').value.trim();
+      const hash = document.getElementById('l-api-hash').value.trim();
+      if (!id || !hash) { state.loginErr = 'API ID / Hash'; return renderLogin(); }
+      await api.saveCredentials(id, hash);
+      await api.init();
+      state.loginStep = 2;
+      state.loginKind = 'phone';
+      renderLogin();
+      api.login();
+      return;
+    }
+    const val = document.getElementById('l-val').value.trim();
+    if (!val) return;
+    state.loginBusy = true;
+    renderLogin();
+    await api.submit(state.loginKind, val);
+  };
+}
+
+function renderTabs() {
+  const items = [
+    ['home', icons.home(), t('m.nav.home')],
+    ['courses', icons.courses(), t('m.nav.courses')],
+    ['libraries', icons.libraries(), t('m.nav.libraries')],
+    ['account', icons.account(), t('m.nav.account')],
+  ];
+  return `
+    <nav class="m-tabs">
+      ${items.map(([id, icon, label]) => `
+        <button class="m-tab ${state.tab === id ? 'active' : ''}" data-tab="${id}">
+          ${icon}<span>${label}</span>
+        </button>
+      `).join('')}
+    </nav>
+  `;
+}
+
+// O que conta como curso: canal com índice de curso OU marcado como biblioteca, que tenha vídeos
+// (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
+function isShown(c) { return c.index === true && c.count !== 0 && !c.hidden; }
+function shownCourses() { return state.courses.filter(isShown); }
+const KINDS = ['course', 'movie', 'series', 'anime', 'video'];
+function kindOf(c) { return KINDS.includes(c.kind) ? c.kind : 'course'; }
+function kindsPresent() { const have = new Set(shownCourses().map(kindOf)); return KINDS.filter((k) => have.has(k)); }
+function cardHtml(c, cls) {
+  const pct = coursePct(c.id);
+  return `
+    <div class="m-car-item" data-open-course="${esc(c.id)}">
+      <div class="m-car-cover">
+        <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
+        <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
+      </div>
+      <div class="m-car-name">${esc(c.title)}</div>
+      <div class="m-car-meta">${pct}%</div>
+    </div>`;
+}
+function channelStatus(c) {
+  if (c.hidden) return 'hidden';
+  if (c.index == null) return 'checking';
+  if (c.index !== true) return 'other';
+  if (c.count === 0) return 'noVideos';
+  return state.library[c.id] ? 'library' : 'course';
+}
+
+function renderHome() {
+  const courses = shownCourses();
+  const lastCourse = state.last ? courses.find((c) => c.id === state.last.courseId) || courses[0] : courses[0];
+  const lastPct = lastCourse ? coursePct(lastCourse.id) : 0;
+
+  return `
+    <div class="m-page">
+      <div class="m-topbar">
+        <div class="m-logo"><span class="m-logo-mark">${icons.play(20)}</span> Lectern</div>
+        <button class="m-avatar-btn" id="btn-go-account" aria-label="${t('m.nav.account')}">${icons.account()}</button>
+      </div>
+
+      ${lastCourse ? `
+        <div class="m-sec-label">${t('m.home.continue')}</div>
+        <div class="m-hero" data-open-course="${esc(lastCourse.id)}">
+          <img src="${avatarUrl(lastCourse.id, true)}" alt="" onerror="this.style.display='none'">
+          <div class="m-hero-body">
+            <div>
+              <h2 class="m-hero-title">${esc(lastCourse.title)}</h2>
+              <p class="m-hero-sub">${lastPct}%</p>
+            </div>
+            <button class="m-play-circle" aria-label="${t('m.course.continue')}">${icons.play(22)}</button>
+          </div>
+          <div class="m-prog-bar"><div class="m-prog-fill" style="width:${lastPct}%"></div></div>
+        </div>
+      ` : ''}
+
+      ${(() => {
+        const kinds = kindsPresent();
+        if (!kinds.length) return `<p class="m-muted">${t('m.home.empty')}</p>`;
+        return kinds.map((k) => {
+          const items = courses.filter((c) => kindOf(c) === k);
+          return `
+            <div class="m-sec-head">
+              <h3 class="m-sec-title">${t('m.kind.' + k)}</h3>
+              <button class="m-link" data-see-kind="${k}">${t('m.home.seeAll')}</button>
+            </div>
+            <div class="m-carousel">${items.slice(0, 12).map((c) => cardHtml(c)).join('')}</div>`;
+        }).join('');
+      })()}
+    </div>
+  `;
+}
+
+function renderCourses() {
+  const q = state.coursesQuery.toLowerCase();
+  const list = shownCourses().filter((c) => {
+    if (state.kindFilter !== 'all' && kindOf(c) !== state.kindFilter) return false;
+    if (q && !c.title.toLowerCase().includes(q)) return false;
+    const pct = coursePct(c.id);
+    if (state.coursesFilter === 'inProgress') return pct > 0 && pct < 100;
+    if (state.coursesFilter === 'done') return pct >= 100;
+    return true;
+  });
+
+  return `
+    <div class="m-page">
+      <h1 class="m-title">${t('m.nav.courses')}</h1>
+      <input id="c-search" class="m-input" placeholder="${t('m.courses.search')}" value="${esc(state.coursesQuery)}">
+      <div class="m-chips">
+        ${['all', ...kindsPresent()].map((k) => `
+          <button class="m-chip ${state.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${t(k === 'all' ? 'm.home.all' : 'm.kind.' + k)}</button>
+        `).join('')}
+      </div>
+      <div class="m-chips">
+        ${['all', 'inProgress', 'done'].map((f) => `
+          <button class="m-chip ${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>
+        `).join('')}
+      </div>
+      <div class="m-grid">
+        ${list.map((c) => {
+          const pct = coursePct(c.id);
+          return `
+            <div class="m-card" data-open-course="${esc(c.id)}">
+              <div class="m-card-cover">
+                <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
+                <button class="m-card-hide" data-hide-id="${esc(c.id)}" aria-label="${t('m.lib.hide')}">${icons.close ? icons.close(16) : '×'}</button>
+                <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
+              </div>
+              <div class="m-card-body">
+                <div class="m-card-title">${esc(c.title)}</div>
+                <div class="m-card-meta">${pct}%</div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      ${list.length ? '' : `<p class="m-muted" style="margin-top:20px">${t('m.courses.empty')}</p>`}
+    </div>
+  `;
+}
+
+// Valor do seletor de tipo: o tipo atual do canal, ou "none" se não for nada disso.
+function selKind(c) {
+  if (c.library && KINDS.includes(c.kind)) return c.kind;
+  if (c.hasIndex && c.kind === 'course') return 'course';
+  return 'none';
+}
+
+function renderLibraries() {
+  const q = state.libQuery.toLowerCase();
+  const list = state.courses
+    .filter((c) => !q || c.title.toLowerCase().includes(q))
+    .sort((x, y) => (isShown(y) - isShown(x)) || x.title.localeCompare(y.title));
+  return `
+    <div class="m-page">
+      <h1 class="m-title">${t('m.nav.libraries')}</h1>
+      <p class="m-muted">${t('m.lib.help')}</p>
+      <input id="lib-search" class="m-input" placeholder="${t('m.lib.search')}" value="${esc(state.libQuery)}">
+      <div style="margin-top:12px">
+        ${list.map((c) => {
+          const status = channelStatus(c);
+          const isCourseIdx = c.index === true && !state.library[c.id];
+          const on = !!state.library[c.id];
+          return `
+            <div class="m-row">
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>
+                <div class="m-muted">${t('m.lib.status.' + status)}</div>
+              </div>
+              <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
+                ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'none'].map((k) => `
+                  <option value="${k}" ${selKind(c) === k ? 'selected' : ''}>${t('m.kind.' + k)}</option>`).join('')}
+              </select>
+              <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderAccount() {
+  const loggedSync = !!(state.sync && state.sync.email);
+  return `
+    <div class="m-page">
+      <h1 class="m-title">${t('m.nav.account')}</h1>
+      ${loggedSync ? `
+        <div class="m-stack">
+          <div style="font-weight:700;font-size:17px">${esc(state.sync.email)}</div>
+          <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: new Date(state.sync.lastSync).toLocaleString() }) : ''}</div>
+          <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
+          <button id="btn-sync-out" class="m-btn secondary">${t('m.account.signOut')}</button>
+        </div>
+      ` : `
+        <div class="m-stack">
+          <input id="s-email" class="m-input" type="email" placeholder="${t('m.account.email')}">
+          <input id="s-pass" class="m-input" type="password" placeholder="${t('m.account.password')}">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <button id="btn-sync-in" class="m-btn">${t('m.account.signIn')}</button>
+            <button id="btn-sync-create" class="m-btn secondary">${t('m.account.create')}</button>
+          </div>
+          <p class="m-muted">${t('m.account.syncNote')}</p>
+        </div>
+      `}
+
+      <div class="m-sec-label">${t('m.settings.playback')}</div>
+      <div class="m-row">
+        <span>${t('m.settings.wifiOnly')}</span>
+        <button class="m-switch ${state.settings.wifiOnly ? 'on' : ''}" data-setting="wifiOnly"></button>
+      </div>
+      <div class="m-row">
+        <span>${t('m.settings.autoNext')}</span>
+        <button class="m-switch ${state.settings.autoNext !== false ? 'on' : ''}" data-setting="autoNext"></button>
+      </div>
+
+      <div class="m-sec-label">${t('m.settings.general')}</div>
+      <div class="m-row">
+        <span>${t('m.settings.includeGroups')}</span>
+        <button class="m-switch ${state.settings.includeGroups ? 'on' : ''}" data-setting="includeGroups"></button>
+      </div>
+      <div class="m-row">
+        <span>${t('m.settings.lang')}</span>
+        <select id="sel-lang" class="m-input" style="width:auto;height:40px">
+          <option value="pt" ${state.lang === 'pt' ? 'selected' : ''}>PT-BR</option>
+          <option value="en" ${state.lang === 'en' ? 'selected' : ''}>EN</option>
+          <option value="es" ${state.lang === 'es' ? 'selected' : ''}>ES</option>
+        </select>
+      </div>
+      <div style="margin-top:20px">
+        <button id="btn-logout-tg" class="m-btn danger">${t('m.settings.logoutTg')}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderCourseDetail() {
+  const c = state.activeCourse;
+  const sections = [...new Set(state.lessons.map((l) => l.section).filter(Boolean))];
+  const visible = state.activeSection ? state.lessons.filter((l) => l.section === state.activeSection) : state.lessons;
+  const pct = coursePct(c.id);
+  const progMap = state.progress[c.id] || {};
+  const resumeLesson = state.lessons.find((l) => progMap[l.id] && !progMap[l.id].done) || state.lessons[0];
+
+  return `
+    <div class="m-app no-tabs">
+      <div class="m-detail-hero">
+        <button class="m-back-btn" id="btn-back-course" aria-label="${t('m.back')}">${icons.back()}</button>
+        <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
+      </div>
+      <div class="m-page">
+        <h1 class="m-detail-title">${esc(c.title)}</h1>
+        <p class="m-detail-meta">${t('m.courses.lessons', { n: state.lessons.length })} · ${t('m.course.watched', { pct })}</p>
+        ${resumeLesson ? `
+          <button class="m-btn" id="btn-resume-course" data-play-lesson="${resumeLesson.id}">
+            ${icons.play(18)} ${t('m.course.continue')} · ${esc(resumeLesson.title)}
+          </button>
+        ` : ''}
+
+        ${sections.length ? `
+          <div class="m-chips">
+            ${sections.map((s) => `
+              <button class="m-chip ${state.activeSection === s ? 'active' : ''}" data-section="${esc(s)}">${esc(s)}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div style="margin-top:12px">
+          ${visible.map((l) => {
+            const p = progMap[l.id];
+            const lp = p && p.dur ? Math.min(100, Math.round((p.pos / p.dur) * 100)) : 0;
+            return `
+              <div class="m-lesson" data-play-lesson="${l.id}">
+                <div class="m-lesson-thumb">
+                  ${icons.play(22)}
+                  <div class="m-prog-bar"><div class="m-prog-fill" style="width:${p?.done ? 100 : lp}%"></div></div>
+                </div>
+                <div class="m-lesson-info">
+                  <div class="m-lesson-title">${esc(l.title)}</div>
+                  <div class="m-lesson-sub">
+                    ${l.duration ? fmtTime(l.duration) : ''}
+                    ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        ${state.materials.length ? `
+          <div class="m-sec-label">${t('m.course.materials')}</div>
+          ${state.materials.map((m) => `
+            <div class="m-row">
+              <span>${esc(m.name || m.title)}</span>
+              <button class="m-icon-btn" data-dl-id="${m.id}" data-dl-name="${esc(m.name || 'material')}">${icons.download()}</button>
+            </div>
+          `).join('')}
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderPlayer() {
+  const l = state.playerLesson;
+  const c = state.activeCourse;
+  const idx = state.lessons.findIndex((x) => x.id === l.id);
+  const next = idx >= 0 && idx + 1 < state.lessons.length ? state.lessons[idx + 1] : null;
+  const src = `${state.base}/v/${encodeURIComponent(c.id)}/${encodeURIComponent(l.id)}`;
+
+  root.innerHTML = `
+    <div class="m-player">
+      <video id="m-video" src="${src}" poster="${BLANK_POSTER}" playsinline autoplay></video>
+      <div class="m-player-loading first" id="p-loading" role="status" aria-live="polite">
+        <div class="m-spinner" aria-hidden="true"></div>
+        <div id="p-loading-text">${t('m.player.loading')}</div>
+        <button class="m-chip hidden" id="p-retry">${t('m.player.retry')}</button>
+      </div>
+      <div class="m-player-ui" id="m-p-ui">
+        <div class="m-player-top">
+          <button class="m-icon-btn" id="p-back">${icons.back()}</button>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.title)}</div>
+            <div class="m-muted">${esc(c.title)}</div>
+          </div>
+          <button class="m-icon-btn" id="p-rotate" aria-label="${t('m.player.rotate')}">${icons.rotate()}</button>
+          <button class="m-icon-btn" id="p-notes">${icons.note()}</button>
+          <button class="m-chip active" id="p-rate">1x</button>
+        </div>
+        <div class="m-player-center">
+          <button class="m-icon-btn" id="p-rew">${icons.rew10()}</button>
+          <button class="m-player-play" id="p-play">${icons.pause(28)}</button>
+          <button class="m-icon-btn" id="p-fwd">${icons.fwd10()}</button>
+        </div>
+        <div>
+          <input id="p-seek" class="m-seek" type="range" min="0" max="100" value="0">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-soft)">
+            <span id="p-time">0:00 / 0:00</span>
+            ${next ? `<button class="m-link" id="p-next" style="padding:0;min-height:auto">${t('m.player.next', { title: esc(next.title) })}</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const video = document.getElementById('m-video');
+  const ui = document.getElementById('m-p-ui');
+  const seek = document.getElementById('p-seek');
+  const timeEl = document.getElementById('p-time');
+  const playBtn = document.getElementById('p-play');
+  const saved = state.progress[c.id]?.[l.id];
+  if (saved?.pos && !saved.done) video.currentTime = saved.pos;
+
+  // Indicador de carregamento: aparece ao abrir, ao buscar (seek) e quando o buffer esvazia.
+  const playerEl = document.querySelector('.m-player');
+  playerEl.classList.add('loading');
+  const loading = document.getElementById('p-loading');
+  const loadingText = document.getElementById('p-loading-text');
+  const retryBtn = document.getElementById('p-retry');
+  const showLoading = () => { if (video.readyState < 3 || !maxPos) loadingText.textContent = t('m.player.loading'); retryBtn.classList.add('hidden'); loading.classList.remove('hidden'); playerEl.classList.add('loading'); };
+  const hideLoading = () => { loading.classList.add('hidden'); playerEl.classList.remove('loading'); };
+  // Mostra o quanto o player já percorreu do arquivo enquanto prepara o vídeo.
+  let maxPos = 0;
+  const onProgress = (e) => {
+    const d = e.detail || {};
+    if (String(d.lessonId) !== String(l.id) || String(d.courseId) !== String(c.id) || !d.total) return;
+    maxPos = Math.max(maxPos, d.pos);
+    if (loading.classList.contains('hidden') || !retryBtn.classList.contains('hidden')) return;
+    loadingText.textContent = `${t('m.player.loading')} ${Math.min(99, Math.round((maxPos / d.total) * 100))}%`;
+  };
+  window.addEventListener('lectern:media-progress', onProgress);
+  video.addEventListener('loadstart', showLoading);
+  video.addEventListener('waiting', showLoading);
+  video.addEventListener('seeking', showLoading);
+  video.addEventListener('loadeddata', () => loading.classList.remove('first'));
+  video.addEventListener('canplay', hideLoading);
+  video.addEventListener('playing', hideLoading);
+  video.addEventListener('seeked', hideLoading);
+  video.addEventListener('error', () => {
+    loadingText.textContent = t('m.player.error');
+    retryBtn.classList.remove('hidden');
+    loading.classList.remove('hidden');
+  });
+  retryBtn.onclick = (e) => { e.stopPropagation(); showLoading(); video.load(); video.play().catch(() => {}); };
+
+  const saveProg = () => {
+    if (!video.duration) return;
+    const done = video.currentTime / video.duration > 0.9;
+    api.setProgress(c.id, l.id, { pos: video.currentTime, dur: video.duration, done });
+  };
+  const timer = setInterval(saveProg, 5000);
+
+  video.ontimeupdate = () => {
+    if (!video.duration) return;
+    seek.value = (video.currentTime / video.duration) * 100;
+    timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
+  };
+  video.onended = () => {
+    saveProg();
+    if (next && state.settings.autoNext !== false) {
+      clearInterval(timer);
+      state.playerLesson = next;
+      renderPlayer();
+    }
+  };
+  video.onclick = () => ui.classList.toggle('hidden');
+
+  playBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (video.paused) { video.play(); playBtn.innerHTML = icons.pause(28); }
+    else { video.pause(); playBtn.innerHTML = icons.play(28); }
+  };
+  document.getElementById('p-rew').onclick = (e) => { e.stopPropagation(); video.currentTime = Math.max(0, video.currentTime - 10); };
+  document.getElementById('p-fwd').onclick = (e) => { e.stopPropagation(); video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); };
+  seek.oninput = () => { if (video.duration) video.currentTime = (seek.value / 100) * video.duration; };
+
+  const rates = [1, 1.25, 1.5, 2];
+  let rIdx = 0;
+  document.getElementById('p-rate').onclick = (e) => {
+    e.stopPropagation();
+    rIdx = (rIdx + 1) % rates.length;
+    video.playbackRate = rates[rIdx];
+    e.currentTarget.textContent = `${rates[rIdx]}x`;
+  };
+
+  document.getElementById('p-notes').onclick = async (e) => {
+    e.stopPropagation();
+    const cur = await api.getNote(c.id, l.id);
+    const text = prompt(t('m.player.notePh'), cur || '');
+    if (text !== null) await api.setNote(c.id, l.id, text);
+  };
+
+  if (next) {
+    document.getElementById('p-next').onclick = (e) => {
+      e.stopPropagation();
+      saveProg();
+      clearInterval(timer);
+      state.playerLesson = next;
+      renderPlayer();
+    };
+  }
+
+  document.getElementById('p-rotate').onclick = (e) => { e.stopPropagation(); setOrientation(!landscape); };
+  document.getElementById('p-back').onclick = async () => {
+    setOrientation(false); // volta ao normal (e ao sensor) ao sair do player
+    saveProg();
+    clearInterval(timer);
+    state.playerLesson = null;
+    const prog = await api.getProgress();
+    state.progress = prog.progress || {};
+    render();
+  };
+}
+
+function render() {
+  if (state.playerLesson) return renderPlayer();
+  if (state.activeCourse) {
+    root.innerHTML = renderCourseDetail();
+    bindCourseDetail();
+    return;
+  }
+
+  let body = '';
+  if (state.tab === 'home') body = renderHome();
+  else if (state.tab === 'courses') body = renderCourses();
+  else if (state.tab === 'libraries') body = renderLibraries();
+  else body = renderAccount();
+
+  root.innerHTML = `<div class="m-app">${body}${renderTabs()}</div>`;
+  bindMainEvents();
+}
+
+function bindMainEvents() {
+  document.querySelectorAll('[data-tab]').forEach((el) => {
+    el.onclick = () => { state.tab = el.dataset.tab; render(); };
+  });
+  document.getElementById('btn-go-account')?.addEventListener('click', () => { state.tab = 'account'; render(); });
+  document.getElementById('btn-see-all')?.addEventListener('click', () => { state.tab = 'courses'; render(); });
+
+  document.querySelectorAll('[data-home-filter]').forEach((el) => {
+    el.onclick = () => {
+      const f = el.dataset.homeFilter;
+      if (f === 'movies' || f === 'series') { state.tab = 'libraries'; render(); return; }
+      state.homeFilter = f;
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-open-course]').forEach((el) => {
+    el.onclick = async () => {
+      const c = state.courses.find((x) => x.id === el.dataset.openCourse);
+      if (!c) return;
+      state.activeCourse = c;
+      state.activeSection = null;
+      state.lessons = await api.getLessons(c.id, false);
+      state.materials = await api.getMaterials(c.id).catch(() => []);
+      render();
+    };
+  });
+
+  document.getElementById('c-search')?.addEventListener('input', (e) => { state.coursesQuery = e.target.value; render(); });
+  document.querySelectorAll('[data-c-filter]').forEach((el) => {
+    el.onclick = () => { state.coursesFilter = el.dataset.cFilter; render(); };
+  });
+
+  document.querySelectorAll('[data-hide-id]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      const id = el.dataset.hideId;
+      const c = state.courses.find((x) => x.id === id);
+      if (!c) return;
+      const hide = el.dataset.hideTo ? el.dataset.hideTo === 'hide' : true;
+      if (hide && el.classList.contains('m-card-hide') && !confirm(t('m.courses.hideConfirm', { title: c.title }))) return;
+      await api.setHidden(id, hide);
+      c.hidden = hide;
+      render();
+    };
+  });
+
+  document.getElementById('lib-search')?.addEventListener('input', (e) => { state.libQuery = e.target.value; render(); });
+  document.querySelectorAll('[data-see-kind]').forEach((el) => {
+    el.onclick = () => { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; render(); };
+  });
+  document.querySelectorAll('[data-kind-filter]').forEach((el) => {
+    el.onclick = () => { state.kindFilter = el.dataset.kindFilter; render(); };
+  });
+  document.querySelectorAll('[data-kind-id]').forEach((el) => {
+    el.onchange = async () => {
+      await api.setKind(el.dataset.kindId, el.value);
+      state.courses = await api.listCourses();
+      if (state.kindFilter !== 'all' && !kindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+      render();
+    };
+  });
+  document.querySelectorAll('[data-lib-id]').forEach((el) => {
+    el.onclick = async () => {
+      const id = el.dataset.libId;
+      const on = !state.library[id];
+      await api.setLibrary(id, on);
+      if (on) state.library[id] = true; else delete state.library[id];
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-setting]').forEach((el) => {
+    el.onclick = async () => {
+      const k = el.dataset.setting;
+      const val = !(k === 'autoNext' ? state.settings[k] !== false : !!state.settings[k]);
+      state.settings = await api.setSettings({ [k]: val });
+      render();
+    };
+  });
+
+  document.getElementById('sel-lang')?.addEventListener('change', async (e) => {
+    state.settings = await api.setSettings({ lang: e.target.value });
+    state.lang = e.target.value;
+    render();
+  });
+
+  document.getElementById('btn-sync-now')?.addEventListener('click', async () => {
+    await api.syncNow();
+    await loadData();
+    render();
+  });
+  document.getElementById('btn-sync-out')?.addEventListener('click', async () => {
+    await api.syncSignOut();
+    state.sync = {};
+    render();
+  });
+  document.getElementById('btn-sync-in')?.addEventListener('click', async () => {
+    const email = document.getElementById('s-email').value.trim();
+    const pass = document.getElementById('s-pass').value;
+    if (email && pass) { await api.syncSignIn(email, pass, false); await loadData(); render(); }
+  });
+  document.getElementById('btn-sync-create')?.addEventListener('click', async () => {
+    const email = document.getElementById('s-email').value.trim();
+    const pass = document.getElementById('s-pass').value;
+    if (email && pass) { await api.syncSignIn(email, pass, true); await loadData(); render(); }
+  });
+  document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
+    await api.logout();
+    state.courses = [];
+    state.loginStep = 2;
+    state.loginKind = 'phone';
+    renderLogin();
+    api.login();
+  });
+}
+
+function bindCourseDetail() {
+  document.getElementById('btn-back-course').onclick = () => { state.activeCourse = null; render(); };
+  document.querySelectorAll('[data-section]').forEach((el) => {
+    el.onclick = () => {
+      state.activeSection = state.activeSection === el.dataset.section ? null : el.dataset.section;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-play-lesson]').forEach((el) => {
+    el.onclick = () => {
+      const id = Number(el.dataset.playLesson);
+      const l = state.lessons.find((x) => x.id === id);
+      if (l) { state.playerLesson = l; render(); }
+    };
+  });
+  document.querySelectorAll('[data-dl-id]').forEach((el) => {
+    el.onclick = () => api.download(state.activeCourse.id, Number(el.dataset.dlId), el.dataset.dlName);
+  });
+}
+
+boot();
