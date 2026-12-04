@@ -5,13 +5,13 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cleanTitle, sortLessons, messageToLesson } = require('../src/lessons');
+const { cleanTitle, sortLessons, messageToLesson } = require('../core/lessons');
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
 const { DriveService } = require('../src/drive');
-const { isIndexText, parseIndex, lessonTag } = require('../src/course-index');
-const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../src/movies');
+const { isIndexText, parseIndex, lessonTag } = require('../core/course-index');
+const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../core/movies');
 const { STRINGS, translate, resolveLang } = require('../renderer/i18n');
 
 let passed = 0;
@@ -447,7 +447,7 @@ ok('biblioteca: canal sem marca continua como antes', () => {
 });
 
 ok('sync: junta progresso, anotações, último e biblioteca sem perder nada', () => {
-  const { mergeState } = require('../src/sync');
+  const { mergeState } = require('../core/sync');
   const local = { progress: { a: { 1: { pos: 50, updated: 100 }, 2: { pos: 5, updated: 300 } } }, notes: { a: { 1: 'local' } }, last: { courseId: 'a', lessonId: 2, updated: 300 }, dismissed: { x: 10 }, library: { a: true } };
   const remote = { progress: { a: { 1: { pos: 90, updated: 200 }, 3: { pos: 1, updated: 50 } } }, notes: { a: { 1: 'nuvem', 2: 'só nuvem' } }, last: { courseId: 'a', lessonId: 1, updated: 200 }, dismissed: { x: 20 }, library: { b: true } };
   const m = mergeState(local, remote, 0, 10);
@@ -460,4 +460,76 @@ ok('sync: junta progresso, anotações, último e biblioteca sem perder nada', (
   assert.strictEqual(m.dismissed.x, 20);
   assert.deepStrictEqual(m.library, { a: true, b: true });
   assert.strictEqual(mergeState(local, remote, 99, 10).notes.a[1], 'nuvem');
+});
+
+ok('mp4: cabeçalho do primeiro mdat passa a cobrir o resto do arquivo', () => {
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const file = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100), box('mdat', 100)]); // 264 bytes
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:1', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  svc._maybePatchMdat('c', 1, 0, file);
+  assert.strictEqual(file.readUInt32BE(64), file.length - 64); // 1º mdat agora vai até o fim
+  assert.strictEqual(file.readUInt32BE(164), 100); // o resto não muda
+  // mdat único (já é um bloco só): não mexe
+  const one = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100)]);
+  svc._msgCache.set('c:2', { t: Date.now(), m: { media: { document: { size: one.length } } } });
+  svc._maybePatchMdat('c', 2, 0, one);
+  assert.strictEqual(one.readUInt32BE(64), 100);
+  // fMP4 (mvex): não mexe
+  const moov = box('moov', 48); moov.write('mvex', 20, 'latin1');
+  const frag = Buffer.concat([box('ftyp', 24), moov, box('mdat', 100), box('mdat', 100)]);
+  svc._msgCache.set('c:3', { t: Date.now(), m: { media: { document: { size: frag.length } } } });
+  svc._maybePatchMdat('c', 3, 0, frag);
+  assert.strictEqual(frag.readUInt32BE(72), 100);
+});
+
+ok('mp4: corrige o pedaço do mdat que chegou antes do pedaço 0 (moov maior que um pedaço)', () => {
+  const { REQ } = require('../src/telegram');
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const moovSize = REQ + 4096; // maior que um pedaço
+  const file = Buffer.concat([box('ftyp', 24), box('moov', moovSize), box('mdat', 5000), box('mdat', 5000)]);
+  const mdatAt = 24 + moovSize;
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat2-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:9', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  const c0 = Buffer.from(file.subarray(0, REQ));
+  const c1 = Buffer.from(file.subarray(REQ, REQ * 2));
+  svc._maybePatchMdat('c', 9, 1, c1); // o pedaço 1 chega primeiro: ainda não dá para saber onde está o mdat
+  svc._chunks.set('c:9:1', c1);
+  svc._maybePatchMdat('c', 9, 0, c0); // o pedaço 0 revela a posição e corrige o que já está em cache
+  assert.strictEqual(c1.readUInt32BE(mdatAt - REQ), file.length - mdatAt);
+});
+
+ok('ocultar canal: vence o mais recente e sincroniza entre aparelhos', () => {
+  const { mergeState } = require('../core/sync');
+  const local = { hidden: { a: { on: true, at: 100 }, b: { on: true, at: 100 } } };
+  const remote = { hidden: { a: { on: false, at: 200 }, c: { on: true, at: 50 } } };
+  const m = mergeState(local, remote, 0, 0);
+  assert.strictEqual(m.hidden.a.on, false); // mostrar de novo, mais recente, vence
+  assert.strictEqual(m.hidden.b.on, true);
+  assert.strictEqual(m.hidden.c.on, true);
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'hid-')));
+  assert.strictEqual(st.setHidden('x', true), true);
+  assert.strictEqual(st.data.hidden.x.on, true);
+});
+
+ok('tipos: escolha explícita define biblioteca, e sincroniza pelo mais recente', () => {
+  const { mergeState } = require('../core/sync');
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'kind-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(svc._isLibrary('1'), false);
+  svc.setKind('1', 'anime');
+  assert.strictEqual(svc._isLibrary('1'), true);
+  assert.strictEqual(svc._kindOf('1', 'x'), 'anime');
+  svc.setKind('1', 'none');
+  assert.strictEqual(svc._isLibrary('1'), false);
+  assert.throws(() => svc.setKind('1', 'qualquer'));
+  // sugestão pelo conteúdo já carregado
+  st.data.library['2'] = true;
+  st.data.lessons['2'] = { items: [{ section: 'Chaotic · Temporada 1' }, { section: 'Chaotic · Temporada 2' }] };
+  assert.strictEqual(svc._kindOf('2', 'Chaotic'), 'series');
+  assert.strictEqual(svc._kindOf('2', 'Animes AniCat'), 'anime');
+  const m = mergeState({ kinds: { a: { kind: 'movie', at: 1 } } }, { kinds: { a: { kind: 'series', at: 2 } } }, 0, 0);
+  assert.strictEqual(m.kinds.a.kind, 'series');
 });

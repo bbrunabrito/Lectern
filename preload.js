@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   syncSignIn: (email, password, create) => call('syncSignIn', email, password, !!create),
   syncSignOut: () => call('syncSignOut'),
   syncNow: () => call('syncNow'),
+  setHidden: (courseId, on) => call('setHidden', courseId, !!on),
   setLibrary: (courseId, on) => call('setLibrary', courseId, !!on),
   getLessons: (courseId, refresh) => call('getLessons', courseId, !!refresh),
   getMaterials: (courseId) => call('getMaterials', courseId),

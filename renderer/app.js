@@ -275,7 +275,7 @@ async function loadCourses() {
 
 function visibleCourses() {
   // Only channels with a course index message (plus Drive folders).
-  return state.courses.filter((c) => c.index === true && c.count !== 0);
+  return state.courses.filter((c) => c.index === true && c.count !== 0 && !c.hidden);
 }
 function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q || courseTitle(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q); }
 

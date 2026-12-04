@@ -5,7 +5,7 @@ const { Store } = require('./src/store');
 const { TelegramService } = require('./src/telegram');
 const { createMediaServer } = require('./src/server');
 const { DriveService, isDriveId } = require('./src/drive');
-const { SyncService } = require('./src/sync');
+const { SyncService } = require('./core/sync');
 const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 // The app used to be called "TeleCursos": keep the user's data (session, progress, notes)
@@ -91,6 +91,7 @@ async function boot() {
   h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
   h('syncSignOut', () => sync.signOut());
   h('syncNow', () => sync.sync());
+  h('setHidden', (courseId, on) => store.setHidden(String(courseId), !!on));
   h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));

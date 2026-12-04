@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { naturalCompare } = require('./lessons');
+const { naturalCompare } = require('../core/lessons');
 const { translate, APP_NAME } = require('../renderer/i18n');
 
 // Google Drive como fonte de cursos: cada pasta que a pessoa adiciona vira um módulo.
