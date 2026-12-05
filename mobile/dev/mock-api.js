@@ -20,7 +20,7 @@ const settings = { lang: 'pt', autoNext: true, wifiOnly: true, includeGroups: fa
 const noop = async () => true;
 
 window.api = {
-  state: async () => ({ base: '/sw-video', hasCredentials: true, hasSession: true, settings, sync, library: {} }),
+  state: async () => ({ base: '/sw-video', hasCredentials: !location.search.includes('login'), hasSession: true, settings, sync, library: {} }),
   init: async () => true,
   me: async () => ({ name: 'Wanderson Alves', username: 'wander_alvess' }),
   listCourses: async () => courses,

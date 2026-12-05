@@ -92,7 +92,7 @@ async function boot() {
   state.lang = state.settings.lang || 'pt';
 
   if (!st.hasCredentials) {
-    state.loginStep = 1;
+    state.loginStep = 0;
     renderLogin();
     return;
   }
@@ -144,39 +144,88 @@ api.onEvent(async (ev) => {
 });
 
 function renderLogin() {
+  const step = state.loginStep;
+  const title = step === 0 ? t('m.login.accTitle') : step === 1 ? t('m.login.apiTitle') : state.loginKind === 'phone' ? t('m.login.phoneTitle') : state.loginKind === 'code' ? t('m.login.codeTitle') : t('m.login.pwTitle');
+  const sub = step === 0 ? t('m.login.accSub') : step === 1 ? t('m.login.apiSub') : state.loginKind === 'phone' ? t('m.login.phoneSub') : state.loginKind === 'code' ? t('m.login.codeSub') : (state.loginHint || t('m.login.pwSub'));
   root.innerHTML = `
-    <div class="m-app no-tabs m-page">
-      <div class="m-logo" style="margin-bottom:20px"><span class="m-logo-mark">${icons.play(20)}</span> Lectern</div>
-      <div class="m-steps">
-        <div class="m-step ${state.loginStep >= 1 ? 'active' : ''}"></div>
-        <div class="m-step ${state.loginStep >= 2 ? 'active' : ''}"></div>
-        <div class="m-step ${state.loginStep >= 3 ? 'active' : ''}"></div>
+    <div class="m-app no-tabs m-page m-login">
+      <div class="m-login-brand">
+        <div class="m-login-mark">${icons.play(30)}</div>
+        <div class="m-login-name">Lectern</div>
       </div>
-      <h1 class="m-title">${t('m.login.title')}</h1>
-      <div class="m-stack">
-        ${state.loginStep === 1 ? `
-          <input id="l-api-id" class="m-input" inputmode="numeric" placeholder="API ID (ex: 12345678)">
-          <input id="l-api-hash" class="m-input" placeholder="API Hash">
-        ` : state.loginKind === 'phone' ? `
-          <input id="l-val" class="m-input" type="tel" placeholder="${t('m.login.phonePh')}">
-        ` : state.loginKind === 'code' ? `
-          <input id="l-val" class="m-input" inputmode="numeric" placeholder="${t('m.login.codePh')}">
-        ` : `
-          ${state.loginHint ? `<div class="m-muted">${esc(state.loginHint)}</div>` : ''}
-          <input id="l-val" class="m-input" type="password" placeholder="${t('m.login.pwPh')}">
-        `}
-        <div class="m-err">${esc(state.loginErr)}</div>
-        <button id="l-btn" class="m-btn" ${state.loginBusy ? 'disabled' : ''}>
-          ${state.loginBusy ? t('m.login.connecting') : t('m.login.next')}
-        </button>
-        <p class="m-muted">${t('m.login.privacy')}</p>
+      ${step >= 1 ? `<div class="m-steps">
+        <div class="m-step ${step >= 1 ? 'active' : ''}"></div>
+        <div class="m-step ${step >= 2 ? 'active' : ''}"></div>
+        <div class="m-step ${step >= 3 ? 'active' : ''}"></div>
+      </div>` : ''}
+      <div class="m-login-card">
+        <h1 class="m-login-title">${title}</h1>
+        <p class="m-login-sub">${esc(sub)}</p>
+        <div class="m-stack">
+          ${step === 0 ? `
+            <input id="l-email" class="m-input" type="email" autocomplete="email" placeholder="${t('m.account.email')}">
+            <input id="l-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
+          ` : step === 1 ? `
+            <input id="l-api-id" class="m-input" inputmode="numeric" placeholder="API ID (ex: 12345678)">
+            <input id="l-api-hash" class="m-input" placeholder="API Hash">
+            <p class="m-muted">${t('m.login.apiHelp')}</p>
+          ` : state.loginKind === 'phone' ? `
+            <input id="l-val" class="m-input" type="tel" autocomplete="tel" placeholder="${t('m.login.phonePh')}">
+          ` : state.loginKind === 'code' ? `
+            <input id="l-val" class="m-input" inputmode="numeric" autocomplete="one-time-code" placeholder="${t('m.login.codePh')}">
+          ` : `
+            <input id="l-val" class="m-input" type="password" placeholder="${t('m.login.pwPh')}">
+          `}
+          <div class="m-err">${esc(state.loginErr)}</div>
+          <button id="l-btn" class="m-btn" ${state.loginBusy ? 'disabled' : ''}>
+            ${state.loginBusy ? t('m.login.connecting') : step === 0 ? t('m.account.signIn') : t('m.login.next')}
+          </button>
+          ${step === 0 ? `
+            <button id="l-create" class="m-btn secondary" ${state.loginBusy ? 'disabled' : ''}>${t('m.account.create')}</button>
+            <button id="l-skip" class="m-link" style="align-self:center">${t('m.login.skip')}</button>
+          ` : ''}
+        </div>
       </div>
+      <p class="m-login-note">${step === 0 ? t('m.login.accNote') : t('m.login.privacy')}</p>
     </div>
   `;
 
+  const goTelegram = async () => {
+    // com a conta, o API ID/Hash vêm da nuvem: só falta o telefone
+    const st = await api.state();
+    if (st.hasCredentials) {
+      await api.init();
+      state.loginStep = 2;
+      state.loginKind = 'phone';
+      renderLogin();
+      api.login();
+    } else {
+      state.loginStep = 1;
+      renderLogin();
+    }
+  };
+  const accountAuth = async (create) => {
+    const email = document.getElementById('l-email').value.trim();
+    const pass = document.getElementById('l-pass').value;
+    if (!email || !pass) { state.loginErr = t('m.login.accMissing'); return renderLogin(); }
+    state.loginBusy = true; state.loginErr = ''; renderLogin();
+    try {
+      await api.syncSignIn(email, pass, create);
+      state.loginBusy = false;
+      await goTelegram();
+    } catch (err) {
+      state.loginBusy = false;
+      state.loginErr = /INVALID_LOGIN|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(err.message) ? t('m.login.accBad') : /EMAIL_EXISTS/.test(err.message) ? t('m.login.accExists') : /WEAK_PASSWORD/.test(err.message) ? t('m.login.accWeak') : err.message;
+      renderLogin();
+    }
+  };
+
+  document.getElementById('l-skip')?.addEventListener('click', () => { state.loginStep = 1; state.loginErr = ''; renderLogin(); });
+  document.getElementById('l-create')?.addEventListener('click', () => accountAuth(true));
   document.getElementById('l-btn').onclick = async () => {
     state.loginErr = '';
-    if (state.loginStep === 1) {
+    if (step === 0) return accountAuth(false);
+    if (step === 1) {
       const id = document.getElementById('l-api-id').value.trim();
       const hash = document.getElementById('l-api-hash').value.trim();
       if (!id || !hash) { state.loginErr = 'API ID / Hash'; return renderLogin(); }

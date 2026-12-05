@@ -1,6 +1,6 @@
 // Conta online (Firebase Auth + Firestore via REST): guarda progresso, anotações, "continuar
 // assistindo", canais-biblioteca e cursos dispensados, para continuar em outro aparelho.
-// Nada de vídeo ou sessão do Telegram sai do computador. As regras do Firestore só deixam
+// Nada de vídeo ou sessão do Telegram sai do aparelho (só o API ID/Hash que você mesmo cadastrou). As regras do Firestore só deixam
 // cada pessoa ler/escrever o próprio documento (users/{uid}).
 
 const CONFIG = {
@@ -120,7 +120,8 @@ class SyncService {
     const j = await r.json();
     if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
     const f = j.fields || {};
-    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0) };
+    const tg = f.tgApiId && f.tgApiHash ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
+    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg };
   }
 
   async _putRemote(state, at) {
@@ -130,6 +131,17 @@ class SyncService {
       method: 'PATCH',
       headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields: { json: { stringValue: json }, at: { integerValue: String(at) } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  // API ID/Hash do Telegram (os do app da própria pessoa, de my.telegram.org) ficam no documento
+  // privado dela, para não precisar digitar de novo em outro aparelho. A sessão do Telegram NÃO sobe.
+  async _putCredentials(apiId, apiHash) {
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tgApiId&updateMask.fieldPaths=tgApiHash', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tgApiId: { stringValue: String(apiId) }, tgApiHash: { stringValue: String(apiHash) } } }),
     });
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
   }
@@ -150,8 +162,11 @@ class SyncService {
       d.progress = merged.progress; d.notes = merged.notes; d.last = merged.last; d.dismissed = merged.dismissed; d.library = merged.library; d.hidden = merged.hidden; d.kinds = merged.kinds;
       const now = Date.now();
       await this._putRemote(merged, now);
+      const lid = this.store.getSecret('apiId'), lh = this.store.getSecret('apiHash');
+      if (remote && remote.tg && !(lid && lh)) { this.store.setSecret('apiId', remote.tg.apiId); this.store.setSecret('apiHash', remote.tg.apiHash); }
+      else if (lid && lh && !(remote && remote.tg && remote.tg.apiId === String(lid) && remote.tg.apiHash === String(lh))) await this._putCredentials(lid, lh);
       d.sync = { ...(d.sync || {}), lastSync: now, error: '' };
-      this.store._write(this.store.file, d);
+      if (this.store._write) this.store._write(this.store.file, d); else this.store.flush();
     } catch (e) {
       this.store.data.sync = { ...(this.store.data.sync || {}), error: e.message };
       throw e;
