@@ -25,6 +25,7 @@ export function createMobileApi() {
     saveCredentials: async (id, hash) => {
       store.setSecret('apiId', id);
       store.setSecret('apiHash', hash);
+      if (sync.signedIn) sync.sync().catch(() => {}); // sobe para a conta: o próximo aparelho não precisa digitar
       return true;
     },
     init: () => tg.init(),
@@ -36,7 +37,7 @@ export function createMobileApi() {
     syncStatus: async () => store.data.sync,
     syncSignIn: (email, password, create) => sync.signIn(email, password, !!create),
     syncSignOut: () => sync.signOut(),
-    syncNow: () => sync.syncNow(),
+    syncNow: () => sync.sync(),
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
     setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
     setKind: async (courseId, kind) => tg.setKind(courseId, kind),

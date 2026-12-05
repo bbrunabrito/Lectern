@@ -415,6 +415,33 @@ function get(url, headers = {}) {
     assert.ok(!drive.connected());
   });
 
+  await ok('conta: API ID/Hash sobem para a conta e chegam em outro aparelho sem digitar', async () => {
+    const { SyncService } = require('../core/sync');
+    let doc = null;
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      const body = o.body ? JSON.parse(o.body) : null;
+      if (o.method === 'PATCH') { doc = { fields: { ...(doc ? doc.fields : {}), ...body.fields } }; return { ok: true, status: 200, json: async () => ({}) }; }
+      return doc ? { ok: true, status: 200, json: async () => doc } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const mk = () => {
+      const secrets = { syncRefresh: 'r', syncUid: 'u' };
+      const store = { data: { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, sync: {} }, file: 'x',
+        getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret() {}, save() {}, flush() {} };
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      return { s, store };
+    };
+    try {
+      const a = mk(); a.store.setSecret('apiId', 12345); a.store.setSecret('apiHash', 'a'.repeat(32));
+      await a.s.sync();
+      const b = mk();
+      await b.s.sync();
+      assert.strictEqual(b.store.getSecret('apiId'), '12345');
+      assert.strictEqual(b.store.getSecret('apiHash'), 'a'.repeat(32));
+      assert.ok(!('session' in doc.fields), 'a sessão do Telegram não sobe');
+    } finally { global.fetch = realFetch; }
+  });
+
   srv.stop();
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });
