@@ -1,6 +1,7 @@
 import { mt } from './i18n-mobile.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
+import { cacheSize, cacheClear, fmtBytes } from './comic-cache.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 
 // Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
@@ -557,6 +558,12 @@ function renderAccount() {
         ${settingRow(t('m.settings.includeGroups'), t('m.settings.includeGroupsHint'), sw('includeGroups', state.settings.includeGroups))}
       </div>
 
+      <div class="m-sec-label">${t('m.cache.title')}</div>
+      <div class="m-box">
+        <div class="m-muted" id="cache-info" style="margin-bottom:10px">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</div>
+        <button id="btn-cache-clear" class="m-btn secondary">${t('m.cache.clear')}</button>
+      </div>
+
       <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile</p>
     </div>
   `;
@@ -930,6 +937,11 @@ function bindMainEvents() {
   };
   document.getElementById('btn-sync-in')?.addEventListener('click', () => accountAuthHere(false));
   document.getElementById('btn-sync-create')?.addEventListener('click', () => accountAuthHere(true));
+  document.getElementById('btn-cache-clear')?.addEventListener('click', async () => {
+    await cacheClear();
+    const info = document.getElementById('cache-info');
+    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
+  });
   document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
     await api.logout();
     state.courses = [];

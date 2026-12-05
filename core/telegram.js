@@ -536,14 +536,17 @@ class TelegramService extends Emitter {
         let tries = 0;
         for (;;) {
           try {
-            const r = await this.client.invoke(new Api.upload.GetFile({ location: loc, offset: require('big-integer')(offset), limit: part, precise: true }), doc.dcId);
+            const req = this.client.invoke(new Api.upload.GetFile({ location: loc, offset: require('big-integer')(offset), limit: part, precise: true }), doc.dcId);
+            // uma requisição que nunca responde travava o download inteiro em 99%: limite de tempo e nova tentativa
+            let to;
+            const r = await Promise.race([req, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), 25000); })]).finally(() => clearTimeout(to));
             const bytes = r.bytes;
             bytes.copy ? bytes.copy(out, offset) : out.set(bytes, offset);
             got += bytes.length;
             if (onProgress) onProgress(got, size);
             break;
           } catch (e) {
-            if (++tries >= 4) { failed = e; return; }
+            if (++tries >= 6) { failed = e; return; }
             await new Promise((res) => setTimeout(res, 400 * tries));
           }
         }
