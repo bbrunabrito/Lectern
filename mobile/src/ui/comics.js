@@ -1,3 +1,4 @@
+import { cacheGet, cachePut } from './comic-cache.js';
 // Leitor de quadrinhos (canais marcados como "Quadrinhos"): lista de edições e leitor de CBZ, CBR e PDF.
 // Funciona como uma camada própria por cima do app (#comics-root), então não mexe nas outras telas.
 // As bibliotecas pesadas (JSZip, unrar, pdf.js) só carregam quando alguém abre um quadrinho.
@@ -104,8 +105,12 @@ async function openPdf(bytes) {
 }
 
 async function openIssue(api, course, comic, onProgress) {
-  const raw = await api.getComicFile(course.id, comic.id, comic.format, onProgress);
+  const key = course.id + ':' + comic.id;
+  let raw = await cacheGet(key); // já baixado antes? abre do disco
+  const cached = !!raw;
+  if (!raw) raw = await api.getComicFile(course.id, comic.id, comic.format, onProgress);
   const bytes = raw instanceof Uint8Array ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : new Uint8Array(raw);
+  if (!cached) cachePut(key, bytes); // em segundo plano; não atrasa a leitura
   if (comic.format === 'pdf') return openPdf(bytes);
   if (comic.format === 'cbr') {
     // alguns ".cbr" na verdade são ZIP: confere pela assinatura
