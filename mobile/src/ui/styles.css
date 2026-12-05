@@ -413,3 +413,59 @@ button, input, select, textarea { font-family: inherit; }
 .m-chan-status.s-course, .m-chan-status.s-library { color: var(--success); }
 .m-chan-actions { display: flex; gap: 8px; margin-top: 10px; }
 .m-chan-actions .m-select { flex: 1; max-width: none; }
+
+/* ---- Tablet e orientação ---- */
+/* Telas médias (tablet em pé): conteúdo centralizado, grade que se adapta à largura */
+@media (min-width: 600px) {
+  .m-page { max-width: 1180px; margin: 0 auto; padding: 24px 28px; }
+  .m-title { font-size: 30px; }
+  .m-sec-title { font-size: 20px; }
+  .m-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+  .m-card-cover { height: auto; aspect-ratio: 2 / 3; }
+  .m-card-title { font-size: 15px; }
+  .m-car-item, .m-car-cover { width: 168px; }
+  .m-car-cover { height: 224px; }
+  .m-car-name { font-size: 14px; }
+  .m-hero { height: 260px; }
+  .m-hero-title { font-size: 22px; }
+  .m-hero-sub { font-size: 15px; }
+  .m-detail-hero { height: 320px; }
+  .m-detail-title { font-size: 32px; }
+  .m-lesson-thumb { width: 160px; height: 90px; }
+  .m-lesson-title { font-size: 16px; }
+  .m-lesson-sub { font-size: 13px; }
+  .m-chan-list { grid-template-columns: repeat(2, 1fr); }
+  .m-page:has(> .m-group, > .m-box) { max-width: 760px; }
+  .m-tabs { grid-template-columns: repeat(4, minmax(0, 150px)); justify-content: center; }
+  .m-player-ui { padding-left: 32px; padding-right: 32px; }
+  .m-player-play { width: 88px; height: 88px; }
+  .m-seek { height: 32px; }
+}
+
+/* Tablet na horizontal: mais colunas */
+@media (min-width: 900px) {
+  .m-page { padding: 28px 40px; }
+  .m-grid { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+  .m-chan-list { grid-template-columns: repeat(3, 1fr); }
+  .m-hero { height: 230px; }
+}
+
+/* Horizontal com pouca altura (celular deitado): menos espaço vertical gasto em cabeçalhos */
+@media (orientation: landscape) and (max-height: 520px) {
+  .m-page { padding: 12px 20px; }
+  .m-hero { height: 150px; }
+  .m-detail-hero { height: 150px; }
+  .m-card-cover { height: auto; aspect-ratio: 2 / 3; }
+  .m-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .m-app { padding-bottom: calc(56px + var(--safe-bottom)); }
+  .m-tabs { height: calc(52px + var(--safe-bottom)); }
+  .m-tab { flex-direction: row; gap: 8px; font-size: 13px; }
+  .m-player-ui { padding-top: calc(6px + var(--safe-top)); padding-bottom: calc(8px + var(--safe-bottom)); }
+  .m-player-play { width: 60px; height: 60px; }
+  .m-player-center { gap: 40px; }
+}
+
+/* Tela de login: coluna estreita e centralizada em telas largas */
+@media (min-width: 600px) {
+  .m-app.no-tabs.m-page { max-width: 520px; padding-top: calc(48px + var(--safe-top)); }
+}

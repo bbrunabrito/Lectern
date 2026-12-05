@@ -95,6 +95,17 @@ async function boot() {
   h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
+  h('getComics', (courseId) => (isDriveId(courseId) ? drive.getComics(String(courseId)) : tg.getComics(String(courseId))));
+  h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
+  h('setComicPage', (courseId, itemId, page) => {
+    const all = (store.data.comics ||= {});
+    const cid = String(courseId);
+    (all[cid] ||= {})[String(itemId)] = { page: Number(page) || 0, at: Date.now() };
+    store.save();
+    return true;
+  });
+  h('getComicFile', (courseId, msgId, format) => (isDriveId(courseId) ? drive.getComicFile(String(courseId), String(msgId), format) : tg.getComicFile(String(courseId), msgId, format)));
+  h('setKind', (courseId, kind) => tg.setKind(String(courseId), String(kind)));
   h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });
   // Google Drive
   h('driveStatus', () => drive.status());

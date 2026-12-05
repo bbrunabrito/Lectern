@@ -512,8 +512,14 @@ async function loadAfterSync() {
 // ---------- Libraries (movie/series channels without a course index)
 function renderLibrary() {
   const chans = state.courses.filter((c) => c.source !== 'drive');
-  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<label class="check" style="display:flex;gap:10px;padding:8px 0"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(nice(c.title))}${c.index === true && !c.library ? ' <small class="muted">· ' + esc(t('nav.courses')) + '</small>' : ''}</span></label>`).join('');
+  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div style="display:flex;gap:18px;align-items:center;padding:8px 0"><label class="check" style="display:flex;gap:10px"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(nice(c.title))}</span></label><label class="check" style="display:flex;gap:6px"><input type="checkbox" data-comic="${esc(c.id)}" ${c.kind === 'comic' ? 'checked' : ''}> <span class="muted">${esc(t('comics.label'))}</span></label></div>`).join('');
   $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p>${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}`;
+  $$('#content [data-comic]').forEach((el) => el.onchange = async () => {
+    const c = state.courses.find((x) => x.id === el.dataset.comic);
+    await api.setKind(el.dataset.comic, el.checked ? 'comic' : 'course');
+    if (c) { c.kind = el.checked ? 'comic' : c.kind; if (el.checked) { c.library = false; c.index = false; } }
+    loadCourses();
+  });
   $$('#content [data-lib]').forEach((el) => el.onchange = async () => {
     await api.setLibrary(el.dataset.lib, el.checked);
     const c = state.courses.find((x) => x.id === el.dataset.lib);
@@ -667,6 +673,7 @@ async function openCourse(id, lessonId) {
   stopPlayer();
   const course = state.courses.find((c) => c.id === id);
   if (!course) return;
+  if (course.kind === 'comic') return openComics(course);
   state.query = ''; $('#search').value = '';
   state.view = { type: 'course', course, lessons: [], modules: [], open: new Set(), current: null, filter: 'all', tab: 'overview', materials: null };
   const view = state.view;

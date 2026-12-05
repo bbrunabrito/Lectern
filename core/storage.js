@@ -15,6 +15,7 @@ function createDefaultData(d = {}) {
     library: d.library || {},
     kinds: d.kinds || {}, // {courseId: {kind, at}} — tipo escolhido: movie | series | anime | video | course | none
     hidden: d.hidden || {}, // {courseId: {on, at}} — canais que a pessoa quer esconder da lista
+    comics: d.comics || {}, // {courseId: {itemId: {page, at}}} — última página lida de cada quadrinho
     last: d.last || null,
     settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) },
   };

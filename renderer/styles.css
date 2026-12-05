@@ -295,6 +295,17 @@ textarea { width: 100%; min-height: 180px; resize: vertical; background: var(--s
 @keyframes sk { to { background-position: -200% 0; } }
 @media (max-width: 1280px) { #rail { display: none; } }
 
+/* ---------- quadrinhos */
+.comic-list { display: flex; flex-direction: column; gap: 6px; }
+.comic-row { display: flex; gap: 14px; align-items: center; text-align: left; padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: inherit; cursor: pointer; font: inherit; }
+.comic-row:hover { background: var(--surface2); }
+.comic-no { min-width: 36px; text-align: center; font-weight: 700; color: var(--muted, #888); }
+.comic-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.comic-reader { display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.comic-bar { display: flex; gap: 16px; align-items: center; }
+.comic-page { max-width: 100%; display: flex; justify-content: center; }
+.comic-page img { max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 8px; }
+
 /* language pickers */
 .auth-lang { position: fixed; top: 18px; right: 22px; z-index: 40; }
 .menu-lang { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; color: var(--text2); font-size: 14px; font-weight: 600; }

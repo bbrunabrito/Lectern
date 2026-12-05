@@ -1,4 +1,5 @@
-const { messageToLesson } = require('./lessons');
+const { messageToLesson, messageToComic } = require('./lessons');
+const { cbrToCbz } = require('./comics-archive');
 const { isIndexText, parseIndex, lessonTag } = require('./course-index');
 const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('./movies');
 const { translate } = require('../renderer/i18n');
@@ -209,6 +210,7 @@ class TelegramService extends Emitter {
       c.index = c.library ? true : ix ? ix.ok : null;
       c.kind = c.library ? this._kindOf(c.id, c.title) : (c.hasIndex ? 'course' : null);
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'none') { c.kind = null; c.index = false; } // "Não mostrar" vale até para canal com índice
+      if (((this.store.data.kinds || {})[c.id] || {}).kind === 'comic') { c.kind = 'comic'; c.index = false; c.library = false; } // canal de quadrinhos
       const stale = !c.library && !c.hidden && (!ix || now - ix.at > (ix.ok ? INDEX_YES_TTL : INDEX_NO_TTL));
       if (stale) this._indexQueue.push(c.id);
       const cached = this.store.data.counts[c.id];
@@ -275,7 +277,7 @@ class TelegramService extends Emitter {
 
   // Escolhe o tipo do canal. 'course' e 'none' tiram do modo biblioteca.
   setKind(courseId, kind) {
-    if (![...MEDIA_KINDS, 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
+    if (![...MEDIA_KINDS, 'comic', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
     (this.store.data.kinds ||= {})[courseId] = { kind, at: Date.now() };
     delete this.store.data.lessons[courseId]; // recalcula títulos e temporadas
     delete this.store.data.counts[courseId];
@@ -474,6 +476,31 @@ class TelegramService extends Emitter {
     }
     out.sort((a, b) => a.id - b.id);
     return out;
+  }
+
+  // ---------- quadrinhos (.cbz / .cbr / .pdf do canal), em ordem de envio
+  async getComics(courseId) {
+    this.busy();
+    const { Api } = require('telegram');
+    const peer = await this._peer(courseId);
+    const out = [];
+    for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterDocument(), limit: 50000 })) {
+      const c = messageToComic(m, courseId);
+      if (!c) continue;
+      this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+      out.push(c);
+    }
+    out.sort((a, b) => a.id - b.id);
+    return out;
+  }
+
+  // Baixa o arquivo de um quadrinho inteiro (Buffer).
+  async getComicFile(courseId, msgId, format = 'cbz') {
+    this.busy();
+    const m = await this.getMessage(String(courseId), Number(msgId));
+    if (!m) throw new Error('quadrinho não encontrado');
+    const buf = await this.client.downloadMedia(m, {});
+    return format === 'cbr' ? cbrToCbz(buf) : buf;
   }
 
   // ---------- mensagens (com cache e busca em lote)

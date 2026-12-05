@@ -5,7 +5,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cleanTitle, sortLessons, messageToLesson } = require('../core/lessons');
+const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic } = require('../core/lessons');
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
@@ -66,6 +66,16 @@ function get(url, headers = {}) {
     assert.strictEqual(cleanTitle(fakeMsg.message, '', ''), 'Aula 1 - Introdução');
     assert.strictEqual(cleanTitle('#a #b', 'meu_video.final.mp4', ''), 'meu video final');
     assert.strictEqual(cleanTitle('', '', 'Aula 3'), 'Aula 3');
+  });
+
+  await ok('messageToComic reconhece cbz, cbr e pdf e ignora vídeo', () => {
+    const doc = (fileName, mimeType) => ({ id: 5, date: 1, message: 'Naruto Vol. 1', media: { document: { mimeType, size: 100, attributes: [{ className: 'DocumentAttributeFilename', fileName }] } } });
+    assert.strictEqual(messageToComic(doc('Naruto 01.cbz', 'application/zip'), 'c').format, 'cbz');
+    assert.strictEqual(messageToComic(doc('Naruto 01.CBR', 'application/x-rar'), 'c').format, 'cbr');
+    assert.strictEqual(messageToComic(doc('manga.pdf', 'application/pdf'), 'c').format, 'pdf');
+    assert.strictEqual(messageToComic(doc('filme.mp4', 'video/mp4'), 'c'), null);
+    assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
+    assert.strictEqual(messageToComic({ id: 1 }, 'c'), null);
   });
 
   await ok('messageToLesson extrai duração, nome e tamanho', () => {

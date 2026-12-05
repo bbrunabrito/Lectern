@@ -454,6 +454,38 @@ class DriveService extends EventEmitter {
   async getLessons(courseId, { refresh = false } = {}) { return (await this._entry(courseId, refresh)).items; }
   async getMaterials(courseId) { return (await this._entry(courseId, false)).materials; }
 
+  // Quadrinhos (.cbz/.cbr/.pdf) das pastas do canal, a partir dos arquivos já lidos.
+  async getComics(courseId) {
+    const { comicFormat, cleanTitle } = require('../core/lessons');
+    const mats = (await this._entry(courseId, false)).materials || [];
+    return mats
+      .filter((m) => comicFormat(m.fileName, m.mime))
+      .map((m) => ({
+        id: m.id,
+        courseId,
+        date: m.date,
+        title: cleanTitle(m.caption ? m.caption.split(' › ').pop() : '', m.fileName, m.fileName),
+        caption: m.caption || '',
+        fileName: m.fileName,
+        format: comicFormat(m.fileName, m.mime),
+        size: m.size,
+        mime: m.mime,
+      }))
+      .sort((a, b) => naturalCompare(a.fileName, b.fileName));
+  }
+
+  // Baixa o arquivo inteiro de um quadrinho do Drive (CBR vira CBZ).
+  async getComicFile(courseId, fileId, format = 'cbz') {
+    const r = await this._req(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(r.status === 403 ? this.t('drv.blocked') : (j.error && j.error.message) || this.t('drv.httpErr', { status: r.status }));
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (format === 'cbr') return require('../core/comics-archive').cbrToCbz(buf);
+    return buf;
+  }
+
   _find(courseId, fileId) {
     const c = this.store.data.lessons[courseId];
     if (!c) return null;
