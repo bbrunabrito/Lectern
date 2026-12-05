@@ -40,7 +40,8 @@ export function createMobileApi() {
     syncNow: () => sync.sync(),
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
     getComics: (courseId) => tg.getComics(courseId),
-    getComicFile: (courseId, msgId, format) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format),
+    getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
+    getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
     setComicPage: async (courseId, itemId, page) => {
       const all = (store.data.comics ||= {});
