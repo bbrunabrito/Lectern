@@ -7,7 +7,7 @@ const DRIVE_UNAVAILABLE = () => Promise.reject(new Error('Google Drive indisponÃ
 export function createMobileApi() {
   const store = new MobileStorage();
   const tg = new TelegramService({ store, maxParallel: 8, ahead: 3, senders: 4, patchMdat: true });
-  const sync = new SyncService({ store });
+  const sync = new SyncService(store);
 
   const listeners = new Set();
   const emit = (ev) => listeners.forEach((fn) => fn(ev));
@@ -39,6 +39,15 @@ export function createMobileApi() {
     syncSignOut: () => sync.signOut(),
     syncNow: () => sync.sync(),
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
+    getComics: (courseId) => tg.getComics(courseId),
+    getComicFile: (courseId, msgId, format) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format),
+    getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
+    setComicPage: async (courseId, itemId, page) => {
+      const all = (store.data.comics ||= {});
+      (all[String(courseId)] ||= {})[String(itemId)] = { page, at: Date.now() };
+      store.save();
+      return true;
+    },
     setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
     setKind: async (courseId, kind) => tg.setKind(courseId, kind),
     getLessons: (courseId, refresh) => tg.getLessons(courseId, !!refresh),

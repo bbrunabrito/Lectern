@@ -442,6 +442,13 @@ function get(url, headers = {}) {
     } finally { global.fetch = realFetch; }
   });
 
+  await ok('quadrinhos: página lida de cada edição se junta pela mais recente', async () => {
+    const { mergeState } = require('../core/sync');
+    const m = mergeState({ comics: { c: { 1: { page: 5, at: 10 } } } }, { comics: { c: { 1: { page: 9, at: 20 }, 2: { page: 1, at: 5 } } } }, 0, 0);
+    assert.strictEqual(m.comics.c[1].page, 9);
+    assert.strictEqual(m.comics.c[2].page, 1);
+  });
+
   srv.stop();
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });

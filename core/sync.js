@@ -17,7 +17,7 @@ const MAX_JSON = 900 * 1024; // limite de 1 MB por documento do Firestore
 // tem `updated` maior; "último" vence o mais recente; biblioteca e dispensados são união
 // (dispensado: o mais recente); anotações: a nuvem preenche o que falta e vence se for mais nova.
 function mergeState(local, remote, remoteAt = 0, localAt = 0) {
-  const out = { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {} };
+  const out = { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, comics: {} };
   const L = local || {}, R = remote || {};
   for (const src of [L.progress || {}, R.progress || {}]) {
     for (const [cid, lessons] of Object.entries(src)) {
@@ -43,6 +43,12 @@ function mergeState(local, remote, remoteAt = 0, localAt = 0) {
   for (const src of [L.kinds || {}, R.kinds || {}]) {
     for (const [cid, k] of Object.entries(src)) {
       if (!out.kinds[cid] || (k.at || 0) > (out.kinds[cid].at || 0)) out.kinds[cid] = k;
+    }
+  }
+  for (const src of [L.comics || {}, R.comics || {}]) { // página lida de cada quadrinho: vence a mais recente
+    for (const [cid, items] of Object.entries(src)) {
+      const dst = (out.comics[cid] ||= {});
+      for (const [iid, v] of Object.entries(items || {})) if (!dst[iid] || (v.at || 0) > (dst[iid].at || 0)) dst[iid] = v;
     }
   }
   for (const src of [L.hidden || {}, R.hidden || {}]) {
@@ -148,7 +154,7 @@ class SyncService {
 
   _local() {
     const d = this.store.data;
-    return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds };
+    return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds, comics: d.comics || {} };
   }
 
   // Baixa, junta com o local, grava local e envia o resultado.
@@ -159,7 +165,7 @@ class SyncService {
       const remote = await this._fetchRemote();
       const d = this.store.data;
       const merged = mergeState(this._local(), remote && remote.state, remote ? remote.at : 0, (d.sync && d.sync.lastSync) || 0);
-      d.progress = merged.progress; d.notes = merged.notes; d.last = merged.last; d.dismissed = merged.dismissed; d.library = merged.library; d.hidden = merged.hidden; d.kinds = merged.kinds;
+      d.progress = merged.progress; d.notes = merged.notes; d.last = merged.last; d.dismissed = merged.dismissed; d.library = merged.library; d.hidden = merged.hidden; d.kinds = merged.kinds; d.comics = merged.comics;
       const now = Date.now();
       await this._putRemote(merged, now);
       const lid = this.store.getSecret('apiId'), lh = this.store.getSecret('apiHash');

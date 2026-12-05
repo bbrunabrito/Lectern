@@ -500,7 +500,7 @@ class TelegramService extends Emitter {
     const m = await this.getMessage(String(courseId), Number(msgId));
     if (!m) throw new Error('quadrinho não encontrado');
     const buf = await this.client.downloadMedia(m, {});
-    return format === 'cbr' ? cbrToCbz(buf) : buf;
+    return format === 'cbr' ? cbrToCbz(buf) : buf; // 'raw' devolve os bytes como vieram (o leitor do celular lê o RAR sozinho)
   }
 
   // ---------- mensagens (com cache e busca em lote)

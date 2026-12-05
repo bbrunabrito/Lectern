@@ -1,5 +1,6 @@
 import { mt } from './i18n-mobile.js';
 import { icons } from './icons.js';
+import { openComics } from './comics.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 
 // Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
@@ -34,6 +35,7 @@ const state = {
   coursesFilter: 'all',
   coursesQuery: '',
   libQuery: '',
+  readingQuery: '',
   activeCourse: null,
   activeSection: null,
   lessons: [],
@@ -248,7 +250,8 @@ function renderLogin() {
 function renderTabs() {
   const items = [
     ['home', icons.home(), t('m.nav.home')],
-    ['courses', icons.courses(), t('m.nav.courses')],
+    ['courses', icons.video(), t('m.nav.courses')],
+    ['reading', icons.reading(), t('m.nav.reading')],
     ['libraries', icons.libraries(), t('m.nav.libraries')],
     ['account', icons.account(), t('m.nav.account')],
   ];
@@ -265,8 +268,10 @@ function renderTabs() {
 
 // O que conta como curso: canal com índice de curso OU marcado como biblioteca, que tenha vídeos
 // (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
-function isShown(c) { return c.index === true && c.count !== 0 && !c.hidden; }
+function isShown(c) { return c.kind === 'comic' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
 function shownCourses() { return state.courses.filter(isShown); }
+function shownVideos() { return shownCourses().filter((c) => c.kind !== 'comic'); }
+function shownComics() { return shownCourses().filter((c) => c.kind === 'comic'); }
 // Capas chegam pelo Service Worker. Logo após instalar/atualizar o app ele ainda não controla a página e
 // o 1º pedido falha: tenta de novo algumas vezes antes de desistir (aí fica o degradê com as iniciais).
 document.addEventListener('error', (e) => {
@@ -279,7 +284,7 @@ document.addEventListener('error', (e) => {
   setTimeout(() => { img.src = base + '?r=' + Date.now(); }, 900 * (tries + 1));
 }, true);
 
-const KINDS = ['course', 'movie', 'series', 'anime', 'video'];
+const KINDS = ['course', 'movie', 'series', 'anime', 'video', 'comic'];
 
 // Capa sem imagem: degradê estável (pelo título) com as iniciais, em vez de um bloco cinza liso.
 function hueOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
@@ -306,6 +311,7 @@ function settingRow(title, hint, control) {
 }
 function kindOf(c) { return KINDS.includes(c.kind) ? c.kind : 'course'; }
 function kindsPresent() { const have = new Set(shownCourses().map(kindOf)); return KINDS.filter((k) => have.has(k)); }
+function videoKindsPresent() { return kindsPresent().filter((k) => k !== 'comic'); }
 function cardHtml(c, cls) {
   const pct = coursePct(c.id);
   return `
@@ -328,7 +334,8 @@ function channelStatus(c) {
 
 function renderHome() {
   const courses = shownCourses();
-  const lastCourse = state.last ? courses.find((c) => c.id === state.last.courseId) || courses[0] : courses[0];
+  const videos = shownVideos();
+  const lastCourse = state.last ? videos.find((c) => c.id === state.last.courseId) || videos[0] : videos[0];
   const lastPct = lastCourse ? coursePct(lastCourse.id) : 0;
 
   return `
@@ -372,7 +379,7 @@ function renderHome() {
 
 function renderCourses() {
   const q = state.coursesQuery.toLowerCase();
-  const list = shownCourses().filter((c) => {
+  const list = shownVideos().filter((c) => {
     if (state.kindFilter !== 'all' && kindOf(c) !== state.kindFilter) return false;
     if (q && !c.title.toLowerCase().includes(q)) return false;
     const pct = coursePct(c.id);
@@ -386,7 +393,7 @@ function renderCourses() {
       <h1 class="m-title">${t('m.nav.courses')}</h1>
       <input id="c-search" class="m-input" placeholder="${t('m.courses.search')}" value="${esc(state.coursesQuery)}">
       <div class="m-chips">
-        ${['all', ...kindsPresent()].map((k) => `
+        ${['all', ...videoKindsPresent()].map((k) => `
           <button class="m-chip ${state.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${t(k === 'all' ? 'm.home.all' : 'm.kind.' + k)}</button>
         `).join('')}
       </div>
@@ -419,9 +426,32 @@ function renderCourses() {
 
 // Valor do seletor de tipo: o tipo atual do canal, ou "none" se não for nada disso.
 function selKind(c) {
+  if (c.kind === 'comic') return 'comic';
   if (c.library && KINDS.includes(c.kind)) return c.kind;
   if (c.hasIndex && c.kind === 'course') return 'course';
   return 'none';
+}
+
+function renderReading() {
+  const q = state.readingQuery.toLowerCase();
+  const list = shownComics().filter((c) => !q || c.title.toLowerCase().includes(q));
+  return `
+    <div class="m-page">
+      <h1 class="m-title">${t('m.nav.reading')}</h1>
+      ${shownComics().length ? `<input id="r-search" class="m-input" placeholder="${t('m.reading.search')}" value="${esc(state.readingQuery)}">` : ''}
+      <div class="m-grid">
+        ${list.map((c) => `
+          <div class="m-card" data-open-course="${esc(c.id)}">
+            <div class="m-card-cover">${coverInner(c)}</div>
+            <div class="m-card-body">
+              <div class="m-card-title">${esc(c.title)}</div>
+              <div class="m-card-meta">${t('m.kind.comic')}</div>
+            </div>
+          </div>`).join('')}
+      </div>
+      ${shownComics().length ? '' : `<div class="m-box" style="margin-top:16px"><p class="m-muted" style="margin:0 0 12px">${t('m.reading.empty')}</p><button class="m-btn secondary" id="btn-go-libs">${t('m.nav.libraries')}</button></div>`}
+    </div>
+  `;
 }
 
 function renderLibraries() {
@@ -448,7 +478,7 @@ function renderLibraries() {
               </div>
               <div class="m-chan-actions">
                 <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
-                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'none'].map((k) => `
+                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((k) => `
                     <option value="${k}" ${selKind(c) === k ? 'selected' : ''}>${t('m.kind.' + k)}</option>`).join('')}
                 </select>
                 <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
@@ -470,13 +500,17 @@ function renderAccount() {
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.account')}</h1>
 
-      <div class="m-box m-profile">
-        <div class="m-avatar-lg">${esc((name[0] || '?').toUpperCase())}</div>
-        <div class="m-profile-info">
-          <div class="m-profile-name">${esc(name)}</div>
-          ${user ? `<div class="m-muted">${esc(user)}</div>` : ''}
+      <div class="m-sec-label">Telegram</div>
+      <div class="m-box">
+        <div class="m-profile">
+          <div class="m-avatar-lg">${esc((name[0] || '?').toUpperCase())}</div>
+          <div class="m-profile-info">
+            <div class="m-profile-name">${esc(name)}</div>
+            ${user ? `<div class="m-muted">${esc(user)}</div>` : ''}
+          </div>
+          <span class="m-badge ok">${t('m.account.telegramOk')}</span>
         </div>
-        <span class="m-badge ok">${t('m.account.telegramOk')}</span>
+        <button id="btn-logout-tg" class="m-btn secondary" style="margin-top:14px">${t('m.settings.logoutTg')}</button>
       </div>
 
       <div class="m-sec-label">${t('m.account.syncTitle')}</div>
@@ -499,6 +533,7 @@ function renderAccount() {
             <input id="s-email" class="m-input" type="email" autocomplete="username" placeholder="${t('m.account.email')}">
             <input id="s-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
           </div>
+          <div class="m-err" id="s-err"></div>
           <div class="m-btn-row">
             <button id="btn-sync-in" class="m-btn">${t('m.account.signIn')}</button>
             <button id="btn-sync-create" class="m-btn secondary">${t('m.account.create')}</button>
@@ -522,8 +557,7 @@ function renderAccount() {
         ${settingRow(t('m.settings.includeGroups'), t('m.settings.includeGroupsHint'), sw('includeGroups', state.settings.includeGroups))}
       </div>
 
-      <button id="btn-logout-tg" class="m-btn danger" style="margin-top:22px">${t('m.settings.logoutTg')}</button>
-      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:14px">Lectern Mobile</p>
+      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile</p>
     </div>
   `;
 }
@@ -757,6 +791,7 @@ function render() {
   let body = '';
   if (state.tab === 'home') body = renderHome();
   else if (state.tab === 'courses') body = renderCourses();
+  else if (state.tab === 'reading') body = renderReading();
   else if (state.tab === 'libraries') body = renderLibraries();
   else body = renderAccount();
 
@@ -784,6 +819,7 @@ function bindMainEvents() {
     el.onclick = async () => {
       const c = state.courses.find((x) => x.id === el.dataset.openCourse);
       if (!c) return;
+      if (c.kind === 'comic') { openComics({ api, course: c, t, onClose: render }); return; }
       state.activeCourse = c;
       state.activeSection = null;
       state.lessons = await api.getLessons(c.id, false);
@@ -811,9 +847,11 @@ function bindMainEvents() {
     };
   });
 
+  document.getElementById('r-search')?.addEventListener('input', (e) => { state.readingQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('r-search'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
+  document.getElementById('btn-go-libs')?.addEventListener('click', () => { state.tab = 'libraries'; render(); });
   document.getElementById('lib-search')?.addEventListener('input', (e) => { state.libQuery = e.target.value; render(); });
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
-    el.onclick = () => { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; render(); };
+    el.onclick = () => { if (el.dataset.seeKind === 'comic') { state.tab = 'reading'; } else { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; } render(); };
   });
   document.querySelectorAll('[data-kind-filter]').forEach((el) => {
     el.onclick = () => { state.kindFilter = el.dataset.kindFilter; render(); };
@@ -822,7 +860,7 @@ function bindMainEvents() {
     el.onchange = async () => {
       await api.setKind(el.dataset.kindId, el.value);
       state.courses = await api.listCourses();
-      if (state.kindFilter !== 'all' && !kindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+      if (state.kindFilter !== 'all' && !videoKindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
       render();
     };
   });
@@ -868,16 +906,30 @@ function bindMainEvents() {
     state.sync = {};
     render();
   });
-  document.getElementById('btn-sync-in')?.addEventListener('click', async () => {
+  const accountAuthHere = async (create) => {
+    const err = document.getElementById('s-err');
+    const btns = ['btn-sync-in', 'btn-sync-create'].map((id) => document.getElementById(id));
     const email = document.getElementById('s-email').value.trim();
     const pass = document.getElementById('s-pass').value;
-    if (email && pass) { await api.syncSignIn(email, pass, false); await loadData(); render(); }
-  });
-  document.getElementById('btn-sync-create')?.addEventListener('click', async () => {
-    const email = document.getElementById('s-email').value.trim();
-    const pass = document.getElementById('s-pass').value;
-    if (email && pass) { await api.syncSignIn(email, pass, true); await loadData(); render(); }
-  });
+    if (!email || !pass) { err.textContent = t('m.login.accMissing'); return; }
+    err.textContent = ''; btns.forEach((b) => { b.disabled = true; });
+    (create ? btns[1] : btns[0]).textContent = t('m.login.connecting');
+    try {
+      await api.syncSignIn(email, pass, create);
+    } catch (e) {
+      const m = e.message || '';
+      const st = await api.state();
+      if (!(st.sync && st.sync.email)) { // não chegou a entrar: mostra o motivo
+        err.textContent = /INVALID_LOGIN|INVALID_PASSWORD|EMAIL_NOT_FOUND|INVALID_EMAIL/.test(m) ? t('m.login.accBad') : /EMAIL_EXISTS/.test(m) ? t('m.login.accExists') : /WEAK_PASSWORD/.test(m) ? t('m.login.accWeak') : /OPERATION_NOT_ALLOWED/.test(m) ? 'Cadastro por e-mail desativado no Firebase.' : m;
+        btns.forEach((b) => { b.disabled = false; });
+        btns[0].textContent = t('m.account.signIn'); btns[1].textContent = t('m.account.create');
+        return;
+      }
+    }
+    await loadData(); render();
+  };
+  document.getElementById('btn-sync-in')?.addEventListener('click', () => accountAuthHere(false));
+  document.getElementById('btn-sync-create')?.addEventListener('click', () => accountAuthHere(true));
   document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
     await api.logout();
     state.courses = [];
