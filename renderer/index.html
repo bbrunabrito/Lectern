@@ -82,6 +82,8 @@
             <div id="meFull" class="menu-title"></div>
             <label class="menu-lang"><span data-i18n="lang.label"></span><select class="lang-select"></select></label>
             <label class="check"><input type="checkbox" id="optGroups"> <span data-i18n="menu.groups"></span></label>
+            <button class="menu-item" data-go="account" data-i18n="menu.account2"></button>
+            <button class="menu-item" data-go="library" data-i18n="menu.library"></button>
             <button class="menu-item" data-go="drive" data-i18n="menu.drive"></button>
             <button class="menu-item danger" id="btnLogout2" data-i18n="menu.logout"></button>
           </div>
@@ -96,6 +98,10 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="i18n.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="vendor/pdf.min.js"></script>
+  <script src="pdf-setup.js"></script>
   <script src="app.js"></script>
+  <script src="comics.js"></script>
 </body>
 </html>

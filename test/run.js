@@ -5,15 +5,28 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cleanTitle, sortLessons, messageToLesson } = require('../src/lessons');
+const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic } = require('../core/lessons');
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
 const { DriveService } = require('../src/drive');
-const { isIndexText, parseIndex, lessonTag } = require('../src/course-index');
+const { isIndexText, parseIndex, lessonTag } = require('../core/course-index');
+const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../core/movies');
 const { STRINGS, translate, resolveLang } = require('../renderer/i18n');
 
 let passed = 0;
+const MOVIE = `Missão No Mar Vermelho
+
+📆 Ano: 2019
+
+📣 Áudio: DUB
+
+✍️ Gênero: #Drama #Suspense
+
+🧑‍💻 Sinopse: Agentes disfarçados abrem um hotel falso.
+
+Filme aqui em baixo`;
+
 const ok = (name, fn) => Promise.resolve().then(fn).then(() => { passed++; console.log('✓', name); }, (e) => { console.error('✗', name, '\n', e); process.exitCode = 1; });
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'telecursos-'));
@@ -53,6 +66,16 @@ function get(url, headers = {}) {
     assert.strictEqual(cleanTitle(fakeMsg.message, '', ''), 'Aula 1 - Introdução');
     assert.strictEqual(cleanTitle('#a #b', 'meu_video.final.mp4', ''), 'meu video final');
     assert.strictEqual(cleanTitle('', '', 'Aula 3'), 'Aula 3');
+  });
+
+  await ok('messageToComic reconhece cbz, cbr e pdf e ignora vídeo', () => {
+    const doc = (fileName, mimeType) => ({ id: 5, date: 1, message: 'Naruto Vol. 1', media: { document: { mimeType, size: 100, attributes: [{ className: 'DocumentAttributeFilename', fileName }] } } });
+    assert.strictEqual(messageToComic(doc('Naruto 01.cbz', 'application/zip'), 'c').format, 'cbz');
+    assert.strictEqual(messageToComic(doc('Naruto 01.CBR', 'application/x-rar'), 'c').format, 'cbr');
+    assert.strictEqual(messageToComic(doc('manga.pdf', 'application/pdf'), 'c').format, 'pdf');
+    assert.strictEqual(messageToComic(doc('filme.mp4', 'video/mp4'), 'c'), null);
+    assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
+    assert.strictEqual(messageToComic({ id: 1 }, 'c'), null);
   });
 
   await ok('messageToLesson extrai duração, nome e tamanho', () => {
@@ -396,3 +419,127 @@ function get(url, headers = {}) {
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });
 })();
+
+ok('filmes: reconhece e lê o post', () => {
+  assert.ok(isMoviePost(MOVIE));
+  assert.ok(!isMoviePost('Bom dia pessoal'));
+  const m = parseMoviePost(MOVIE);
+  assert.strictEqual(m.title, 'Missão No Mar Vermelho');
+  assert.strictEqual(m.year, '2019');
+  assert.strictEqual(m.audio, 'DUB');
+  assert.deepStrictEqual(m.genres, ['Drama', 'Suspense']);
+  assert.ok(m.plot.startsWith('Agentes'));
+});
+ok('filmes: liga cada vídeo ao post anterior', () => {
+  const r = matchPosts([{ id: 1, text: 'a' }, { id: 3, text: 'b' }], [2, 4, 5]);
+  assert.strictEqual(r.get(2).id, 1);
+  assert.strictEqual(r.get(4).id, 3);
+  assert.ok(!r.has(5));
+});
+
+ok('séries: lê temporada e episódio das legendas', () => {
+  const a = parseEpisode('Chaotic T02 E26 Dublado');
+  assert.strictEqual(episodeSection(a), 'Chaotic · Temporada 2');
+  assert.strictEqual(episodeTitle(a), 'Episódio 26 · Dublado');
+  const b = parseEpisode('🇧🇷 | Dublado • 2ª Temporada Episódio 08 @Canal');
+  assert.strictEqual(episodeSection(b), 'Temporada 2');
+  assert.strictEqual(b.episode, 8);
+  assert.strictEqual(parseEpisode('Batman: A Queda do Morcego - Parte 1 (2026) 1080p'), null);
+});
+ok('biblioteca: canal sem marca continua como antes', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'lib-')));
+  const tg = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(tg._isLibrary('1'), false);
+  tg.setLibrary('1', true);
+  assert.strictEqual(tg._isLibrary('1'), true);
+  tg.setLibrary('1', false);
+  assert.strictEqual(tg._isLibrary('1'), false);
+});
+
+ok('sync: junta progresso, anotações, último e biblioteca sem perder nada', () => {
+  const { mergeState } = require('../core/sync');
+  const local = { progress: { a: { 1: { pos: 50, updated: 100 }, 2: { pos: 5, updated: 300 } } }, notes: { a: { 1: 'local' } }, last: { courseId: 'a', lessonId: 2, updated: 300 }, dismissed: { x: 10 }, library: { a: true } };
+  const remote = { progress: { a: { 1: { pos: 90, updated: 200 }, 3: { pos: 1, updated: 50 } } }, notes: { a: { 1: 'nuvem', 2: 'só nuvem' } }, last: { courseId: 'a', lessonId: 1, updated: 200 }, dismissed: { x: 20 }, library: { b: true } };
+  const m = mergeState(local, remote, 0, 10);
+  assert.strictEqual(m.progress.a[1].pos, 90); // nuvem mais nova
+  assert.strictEqual(m.progress.a[2].pos, 5); // só local
+  assert.strictEqual(m.progress.a[3].pos, 1); // só nuvem
+  assert.strictEqual(m.last.lessonId, 2);
+  assert.strictEqual(m.notes.a[1], 'local'); // local mais novo
+  assert.strictEqual(m.notes.a[2], 'só nuvem');
+  assert.strictEqual(m.dismissed.x, 20);
+  assert.deepStrictEqual(m.library, { a: true, b: true });
+  assert.strictEqual(mergeState(local, remote, 99, 10).notes.a[1], 'nuvem');
+});
+
+ok('mp4: cabeçalho do primeiro mdat passa a cobrir o resto do arquivo', () => {
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const file = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100), box('mdat', 100)]); // 264 bytes
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:1', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  svc._maybePatchMdat('c', 1, 0, file);
+  assert.strictEqual(file.readUInt32BE(64), file.length - 64); // 1º mdat agora vai até o fim
+  assert.strictEqual(file.readUInt32BE(164), 100); // o resto não muda
+  // mdat único (já é um bloco só): não mexe
+  const one = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100)]);
+  svc._msgCache.set('c:2', { t: Date.now(), m: { media: { document: { size: one.length } } } });
+  svc._maybePatchMdat('c', 2, 0, one);
+  assert.strictEqual(one.readUInt32BE(64), 100);
+  // fMP4 (mvex): não mexe
+  const moov = box('moov', 48); moov.write('mvex', 20, 'latin1');
+  const frag = Buffer.concat([box('ftyp', 24), moov, box('mdat', 100), box('mdat', 100)]);
+  svc._msgCache.set('c:3', { t: Date.now(), m: { media: { document: { size: frag.length } } } });
+  svc._maybePatchMdat('c', 3, 0, frag);
+  assert.strictEqual(frag.readUInt32BE(72), 100);
+});
+
+ok('mp4: corrige o pedaço do mdat que chegou antes do pedaço 0 (moov maior que um pedaço)', () => {
+  const { REQ } = require('../src/telegram');
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const moovSize = REQ + 4096; // maior que um pedaço
+  const file = Buffer.concat([box('ftyp', 24), box('moov', moovSize), box('mdat', 5000), box('mdat', 5000)]);
+  const mdatAt = 24 + moovSize;
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat2-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:9', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  const c0 = Buffer.from(file.subarray(0, REQ));
+  const c1 = Buffer.from(file.subarray(REQ, REQ * 2));
+  svc._maybePatchMdat('c', 9, 1, c1); // o pedaço 1 chega primeiro: ainda não dá para saber onde está o mdat
+  svc._chunks.set('c:9:1', c1);
+  svc._maybePatchMdat('c', 9, 0, c0); // o pedaço 0 revela a posição e corrige o que já está em cache
+  assert.strictEqual(c1.readUInt32BE(mdatAt - REQ), file.length - mdatAt);
+});
+
+ok('ocultar canal: vence o mais recente e sincroniza entre aparelhos', () => {
+  const { mergeState } = require('../core/sync');
+  const local = { hidden: { a: { on: true, at: 100 }, b: { on: true, at: 100 } } };
+  const remote = { hidden: { a: { on: false, at: 200 }, c: { on: true, at: 50 } } };
+  const m = mergeState(local, remote, 0, 0);
+  assert.strictEqual(m.hidden.a.on, false); // mostrar de novo, mais recente, vence
+  assert.strictEqual(m.hidden.b.on, true);
+  assert.strictEqual(m.hidden.c.on, true);
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'hid-')));
+  assert.strictEqual(st.setHidden('x', true), true);
+  assert.strictEqual(st.data.hidden.x.on, true);
+});
+
+ok('tipos: escolha explícita define biblioteca, e sincroniza pelo mais recente', () => {
+  const { mergeState } = require('../core/sync');
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'kind-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(svc._isLibrary('1'), false);
+  svc.setKind('1', 'anime');
+  assert.strictEqual(svc._isLibrary('1'), true);
+  assert.strictEqual(svc._kindOf('1', 'x'), 'anime');
+  svc.setKind('1', 'none');
+  assert.strictEqual(svc._isLibrary('1'), false);
+  assert.throws(() => svc.setKind('1', 'qualquer'));
+  // sugestão pelo conteúdo já carregado
+  st.data.library['2'] = true;
+  st.data.lessons['2'] = { items: [{ section: 'Chaotic · Temporada 1' }, { section: 'Chaotic · Temporada 2' }] };
+  assert.strictEqual(svc._kindOf('2', 'Chaotic'), 'series');
+  assert.strictEqual(svc._kindOf('2', 'Animes AniCat'), 'anime');
+  const m = mergeState({ kinds: { a: { kind: 'movie', at: 1 } } }, { kinds: { a: { kind: 'series', at: 2 } } }, 0, 0);
+  assert.strictEqual(m.kinds.a.kind, 'series');
+});

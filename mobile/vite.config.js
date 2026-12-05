@@ -1,0 +1,29 @@
+import { defineConfig } from 'vite';
+import { nodePolyfills } from 'vite-plugin-node-polyfills';
+import path from 'path';
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      telegram: path.resolve(__dirname, 'node_modules/telegram'),
+      'big-integer': path.resolve(__dirname, 'node_modules/big-integer'),
+      'vite-plugin-node-polyfills/shims/buffer': path.resolve(__dirname, 'node_modules/vite-plugin-node-polyfills/shims/buffer'),
+      'vite-plugin-node-polyfills/shims/global': path.resolve(__dirname, 'node_modules/vite-plugin-node-polyfills/shims/global'),
+      'vite-plugin-node-polyfills/shims/process': path.resolve(__dirname, 'node_modules/vite-plugin-node-polyfills/shims/process'),
+    },
+  },
+  plugins: [
+    nodePolyfills({
+      include: ['buffer', 'process', 'events', 'crypto', 'stream', 'util', 'path', 'os', 'fs'],
+      globals: {
+        Buffer: true,
+        global: true,
+        process: true,
+      },
+    }),
+  ],
+  build: {
+    outDir: 'dist',
+    target: 'es2020',
+  },
+});

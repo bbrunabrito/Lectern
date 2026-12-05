@@ -56,4 +56,38 @@ function messageToLesson(m, courseId) {
   };
 }
 
-module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson };
+// Quadrinhos: arquivos .cbz / .cbr / .pdf enviados como documento no Telegram.
+const COMIC_EXT_RE = /\.(cbz|cbr|pdf)$/i;
+
+function comicFormat(fileName, mime = '') {
+  const ext = (COMIC_EXT_RE.exec(String(fileName || '')) || [])[1];
+  if (ext) return ext.toLowerCase();
+  if (mime === 'application/vnd.comicbook+zip') return 'cbz';
+  if (mime === 'application/x-cbr') return 'cbr';
+  if (mime === 'application/pdf') return 'pdf';
+  return null;
+}
+
+// Converte uma mensagem em edição de quadrinho, ou null se não for quadrinho.
+function messageToComic(m, courseId) {
+  const doc = m && m.media && m.media.document;
+  if (!doc) return null;
+  const attrs = doc.attributes || [];
+  const f = attrs.find((a) => a.className === 'DocumentAttributeFilename');
+  const fileName = f ? f.fileName : '';
+  const format = comicFormat(fileName, doc.mimeType || '');
+  if (!format) return null;
+  return {
+    id: m.id,
+    courseId,
+    date: m.date,
+    title: cleanTitle(m.message, fileName, ''),
+    caption: m.message || '',
+    fileName,
+    format,
+    size: Number(doc.size) || 0,
+    mime: doc.mimeType || '',
+  };
+}
+
+module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson, comicFormat, messageToComic };

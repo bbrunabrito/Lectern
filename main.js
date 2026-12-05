@@ -5,6 +5,7 @@ const { Store } = require('./src/store');
 const { TelegramService } = require('./src/telegram');
 const { createMediaServer } = require('./src/server');
 const { DriveService, isDriveId } = require('./src/drive');
+const { SyncService } = require('./core/sync');
 const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 // The app used to be called "TeleCursos": keep the user's data (session, progress, notes)
@@ -21,7 +22,7 @@ const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, store, tg, drive, media, mediaBase = '';
+let win, store, tg, sync, drive, media, mediaBase = '';
 
 function send(ev) {
   if (win && !win.isDestroyed()) win.webContents.send('event', ev);
@@ -58,6 +59,8 @@ async function boot() {
   // First run: follow the system language (English, Spanish or Brazilian Portuguese).
   if (!store.data.settings.lang) { store.setSettings({ lang: resolveLang(app.getLocale()) }); store.flush(); }
   tg = new TelegramService({ store, dataDir: dir });
+  sync = new SyncService(store);
+  sync.sync().catch(() => {}); // ao abrir: traz o progresso de outros aparelhos (se houver conta)
   tg.on('event', send);
   drive = new DriveService({ store, dataDir: dir, openBrowser: (url) => shell.openExternal(url) });
   drive.on('event', send);
@@ -84,8 +87,25 @@ async function boot() {
   h('me', () => tg.me());
   // Cursos = canais do Telegram com índice + pastas do Google Drive adicionadas.
   h('listCourses', async () => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses() : [])]);
+  h('syncStatus', () => sync.status());
+  h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
+  h('syncSignOut', () => sync.signOut());
+  h('syncNow', () => sync.sync());
+  h('setHidden', (courseId, on) => store.setHidden(String(courseId), !!on));
+  h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
+  h('getComics', (courseId) => (isDriveId(courseId) ? drive.getComics(String(courseId)) : tg.getComics(String(courseId))));
+  h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
+  h('setComicPage', (courseId, itemId, page) => {
+    const all = (store.data.comics ||= {});
+    const cid = String(courseId);
+    (all[cid] ||= {})[String(itemId)] = { page: Number(page) || 0, at: Date.now() };
+    store.save();
+    return true;
+  });
+  h('getComicFile', (courseId, msgId, format) => (isDriveId(courseId) ? drive.getComicFile(String(courseId), String(msgId), format) : tg.getComicFile(String(courseId), msgId, format)));
+  h('setKind', (courseId, kind) => tg.setKind(String(courseId), String(kind)));
   h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });
   // Google Drive
   h('driveStatus', () => drive.status());

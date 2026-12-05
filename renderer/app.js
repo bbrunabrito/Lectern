@@ -275,12 +275,12 @@ async function loadCourses() {
 
 function visibleCourses() {
   // Only channels with a course index message (plus Drive folders).
-  return state.courses.filter((c) => c.index === true && c.count !== 0);
+  return state.courses.filter((c) => c.index === true && c.count !== 0 && !c.hidden);
 }
 function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q || courseTitle(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q); }
 
 // ---------- navigation
-const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive' };
+const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account' };
 // Leaving the course page turns the player off (otherwise it keeps playing hidden).
 function stopPlayer() {
   saveNow();
@@ -313,6 +313,8 @@ function renderPage() {
   if (v === 'home') renderHome();
   else if (v === 'courses') renderCourses();
   else if (v === 'progress') renderProgress();
+  else if (v === 'library') renderLibrary();
+  else if (v === 'account') renderAccount();
 }
 
 $$('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); });
@@ -476,6 +478,55 @@ function renderCourses() {
   bindCards();
 }
 
+// ---------- Online account (sync)
+async function renderAccount() {
+  let st = { signedIn: false };
+  try { st = await api.syncStatus(); } catch {}
+  const when = st.lastSync ? new Date(st.lastSync).toLocaleString(LANG) : t('acc.never');
+  $('#content').innerHTML = st.signedIn
+    ? `<p class="muted">${esc(t('acc.help'))}</p><p><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
+       <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button></div>`
+    : `<p class="muted">${esc(t('acc.help'))}</p>
+       <div style="display:grid;gap:8px;max-width:340px"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="current-password">
+       <div class="row" style="gap:8px"><button class="btn primary" id="accIn">${esc(t('acc.signin'))}</button><button class="btn" id="accNew">${esc(t('acc.create'))}</button></div></div>`;
+  const run = async (btn, fn) => {
+    btn.disabled = true;
+    try { await fn(); toast(t('acc.ok')); await loadAfterSync(); }
+    catch (e) { toast(t('acc.err', { msg: e.message }), 6000); }
+    btn.disabled = false;
+  };
+  if ($('#accIn')) {
+    const creds = () => [$('#accEmail').value, $('#accPass').value];
+    $('#accIn').onclick = (e) => run(e.target, () => api.syncSignIn(...creds(), false));
+    $('#accNew').onclick = (e) => run(e.target, () => api.syncSignIn(...creds(), true));
+  }
+  if ($('#accSync')) $('#accSync').onclick = (e) => run(e.target, () => api.syncNow());
+  if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); renderAccount(); };
+}
+async function loadAfterSync() {
+  const prog = await api.getProgress();
+  state.progress = prog.progress; state.last = prog.last; state.dismissed = prog.dismissed || {};
+  renderAccount();
+}
+
+// ---------- Libraries (movie/series channels without a course index)
+function renderLibrary() {
+  const chans = state.courses.filter((c) => c.source !== 'drive');
+  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div style="display:flex;gap:18px;align-items:center;padding:8px 0"><label class="check" style="display:flex;gap:10px"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(nice(c.title))}</span></label><label class="check" style="display:flex;gap:6px"><input type="checkbox" data-comic="${esc(c.id)}" ${c.kind === 'comic' ? 'checked' : ''}> <span class="muted">${esc(t('comics.label'))}</span></label></div>`).join('');
+  $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p>${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}`;
+  $$('#content [data-comic]').forEach((el) => el.onchange = async () => {
+    const c = state.courses.find((x) => x.id === el.dataset.comic);
+    await api.setKind(el.dataset.comic, el.checked ? 'comic' : 'course');
+    if (c) { c.kind = el.checked ? 'comic' : c.kind; if (el.checked) { c.library = false; c.index = false; } }
+    loadCourses();
+  });
+  $$('#content [data-lib]').forEach((el) => el.onchange = async () => {
+    await api.setLibrary(el.dataset.lib, el.checked);
+    const c = state.courses.find((x) => x.id === el.dataset.lib);
+    if (c) { c.library = el.checked; c.index = el.checked ? true : null; c.count = null; }
+  });
+}
+
 // ---------- Progress
 function renderProgress() {
   const act = activity();
@@ -622,6 +673,7 @@ async function openCourse(id, lessonId) {
   stopPlayer();
   const course = state.courses.find((c) => c.id === id);
   if (!course) return;
+  if (course.kind === 'comic') return openComics(course);
   state.query = ''; $('#search').value = '';
   state.view = { type: 'course', course, lessons: [], modules: [], open: new Set(), current: null, filter: 'all', tab: 'overview', materials: null };
   const view = state.view;

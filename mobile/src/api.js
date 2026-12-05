@@ -1,0 +1,81 @@
+import { TelegramService } from '../../core/telegram.js';
+import { SyncService } from '../../core/sync.js';
+import { MobileStorage } from './adapters/storage.js';
+
+const DRIVE_UNAVAILABLE = () => Promise.reject(new Error('Google Drive indisponível no celular'));
+
+export function createMobileApi() {
+  const store = new MobileStorage();
+  const tg = new TelegramService({ store, maxParallel: 8, ahead: 3, senders: 4, patchMdat: true });
+  const sync = new SyncService({ store });
+
+  const listeners = new Set();
+  const emit = (ev) => listeners.forEach((fn) => fn(ev));
+  tg.on('event', emit);
+
+  const api = {
+    state: async () => ({
+      base: '/sw-video',
+      hasCredentials: !!(store.getSecret('apiId') && store.getSecret('apiHash')),
+      hasSession: !!store.getSecret('session'),
+      settings: store.data.settings,
+      sync: store.data.sync,
+      library: store.data.library,
+    }),
+    saveCredentials: async (id, hash) => {
+      store.setSecret('apiId', id);
+      store.setSecret('apiHash', hash);
+      return true;
+    },
+    init: () => tg.init(),
+    login: () => tg.login(),
+    submit: async (kind, value) => tg.submit(kind, value),
+    logout: () => tg.logout(),
+    me: () => tg.me(),
+    listCourses: () => tg.listCourses(),
+    syncStatus: async () => store.data.sync,
+    syncSignIn: (email, password, create) => sync.signIn(email, password, !!create),
+    syncSignOut: () => sync.signOut(),
+    syncNow: () => sync.syncNow(),
+    setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
+    setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
+    setKind: async (courseId, kind) => tg.setKind(courseId, kind),
+    getLessons: (courseId, refresh) => tg.getLessons(courseId, !!refresh),
+    getMaterials: (courseId) => tg.getMaterials(courseId),
+    prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
+    getProgress: async () => store.getProgress(),
+    dismissCourse: async (courseId) => store.dismissCourse(courseId),
+    setProgress: async (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch),
+    getNote: async (courseId, lessonId) => store.getNote(courseId, lessonId),
+    setNote: async (courseId, lessonId, text) => store.setNote(courseId, lessonId, text),
+    setSettings: async (patch) => store.setSettings(patch),
+    openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
+    download: async (courseId, lessonId, name) => {
+      const msg = await tg.getMessage(courseId, lessonId);
+      const buf = await tg.client.downloadMedia(msg, {});
+      if (!buf) throw new Error('Falha ao baixar arquivo');
+      const blob = new Blob([buf]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name || `material_${lessonId}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return true;
+    },
+    driveStatus: async () => ({ connected: false, available: false, folders: [] }),
+    driveCourses: DRIVE_UNAVAILABLE,
+    driveSaveCredentials: DRIVE_UNAVAILABLE,
+    driveConnect: DRIVE_UNAVAILABLE,
+    driveDisconnect: DRIVE_UNAVAILABLE,
+    driveBrowse: DRIVE_UNAVAILABLE,
+    driveAddFolder: DRIVE_UNAVAILABLE,
+    driveRemoveFolder: DRIVE_UNAVAILABLE,
+    onEvent: (fn) => { listeners.add(fn); },
+  };
+
+  window.api = api;
+  return { api, store, tg, sync };
+}

@@ -36,6 +36,9 @@
   },
   "dependencies": {
     "big-integer": "^1.6.52",
+    "jszip": "^3.10.2",
+    "node-unrar-js": "^2.0.2",
+    "pdfjs-dist": "^3.11.174",
     "telegram": "^2.26.22"
   },
   "devDependencies": {
