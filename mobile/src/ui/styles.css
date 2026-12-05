@@ -314,7 +314,7 @@ html, body {
   background: var(--bar);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   z-index: 20;
 }
 .m-tab {
@@ -436,7 +436,7 @@ button, input, select, textarea { font-family: inherit; }
   .m-lesson-sub { font-size: 13px; }
   .m-chan-list { grid-template-columns: repeat(2, 1fr); }
   .m-page:has(> .m-group, > .m-box) { max-width: 760px; }
-  .m-tabs { grid-template-columns: repeat(4, minmax(0, 150px)); justify-content: center; }
+  .m-tabs { grid-template-columns: repeat(5, minmax(0, 130px)); justify-content: center; }
   .m-player-ui { padding-left: 32px; padding-right: 32px; }
   .m-player-play { width: 88px; height: 88px; }
   .m-seek { height: 32px; }
@@ -483,3 +483,34 @@ button, input, select, textarea { font-family: inherit; }
 @media (min-width: 600px) {
   .m-app.no-tabs.m-page.m-login { max-width: none; padding-top: 24px; }
 }
+
+/* ---- Leitor de quadrinhos ---- */
+body.cr-open { overflow: hidden; }
+.cr-root { position: fixed; inset: 0; z-index: 60; background: var(--bg); color: var(--text); }
+.cr-list-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); }
+.cr-top { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
+.cr-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.12); color: #fff; display: grid; place-items: center; flex: 0 0 auto; }
+.cr-list { flex: 1; overflow-y: auto; padding: 4px 16px calc(24px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 8px; max-width: 900px; width: 100%; margin: 0 auto; }
+.cr-row { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; color: var(--text); min-height: 60px; }
+.cr-no { width: 34px; height: 34px; border-radius: 10px; background: var(--elevated); display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--text-2); flex: 0 0 auto; }
+.cr-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cr-meta b { font-size: 15px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cr-meta small { font-size: 12px; color: var(--text-2); }
+.cr-empty { text-align: center; color: var(--text-2); padding: 40px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+.cr-reader { position: absolute; inset: 0; background: #000; }
+.cr-stage { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y pinch-zoom; }
+.cr-stage.is-busy { opacity: 0.6; }
+.cr-page { min-height: 100%; display: flex; align-items: center; justify-content: center; }
+.cr-img { display: block; max-width: none; }
+.fit-width .cr-img { width: 100%; height: auto; max-width: 1100px; }
+.fit-height .cr-page { align-items: center; height: 100%; }
+.fit-height .cr-img { height: 100vh; width: auto; max-width: 100%; object-fit: contain; }
+.cr-ui { position: absolute; left: 0; right: 0; z-index: 3; transition: opacity 0.18s; opacity: 0; pointer-events: none; }
+.show-ui .cr-ui { opacity: 1; pointer-events: auto; }
+.cr-reader .cr-top { top: 0; padding-top: calc(8px + var(--safe-top)); background: linear-gradient(rgba(0, 0, 0, 0.78), transparent); }
+.cr-bottom { bottom: 0; padding: 22px 18px calc(14px + var(--safe-bottom)); background: linear-gradient(transparent, rgba(0, 0, 0, 0.8)); display: flex; flex-direction: column; gap: 4px; }
+.cr-count { font-size: 13px; color: var(--text-soft); text-align: center; }
+.cr-loading { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; color: var(--text); background: radial-gradient(circle at 50% 38%, #1B2270 0%, #0B0C10 72%); padding: 24px; }
+@media (min-width: 900px) { .cr-top { padding: 12px 24px; } }
