@@ -103,8 +103,8 @@ async function openPdf(bytes) {
   };
 }
 
-async function openIssue(api, course, comic) {
-  const raw = await api.getComicFile(course.id, comic.id, comic.format);
+async function openIssue(api, course, comic, onProgress) {
+  const raw = await api.getComicFile(course.id, comic.id, comic.format, onProgress);
   const bytes = raw instanceof Uint8Array ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : new Uint8Array(raw);
   if (comic.format === 'pdf') return openPdf(bytes);
   if (comic.format === 'cbr') {
@@ -134,8 +134,7 @@ export function openComics({ api, course, t, onClose }) {
   };
 
   function renderList() {
-    const q = ctx.query.toLowerCase();
-    const list = ctx.comics.map((c, i) => ({ c, i })).filter(({ c }) => !q || `${c.title} ${c.fileName}`.toLowerCase().includes(q));
+    const list = ctx.comics.map((c, i) => ({ c, i }));
     root.innerHTML = `
       <div class="cr-list-wrap">
         <div class="cr-top">
@@ -150,28 +149,55 @@ export function openComics({ api, course, t, onClose }) {
           ${list.map(({ c, i }) => {
             const p = ctx.progress[String(c.id)];
             return `<button class="cr-row" data-idx="${i}">
-              <span class="cr-no">${i + 1}</span>
+              <span class="cr-no">${esc(c.format.toUpperCase())}</span>
               <span class="cr-meta"><b>${esc(c.title || c.fileName)}</b>
-                <small>${esc(c.format.toUpperCase())}${c.size ? ' · ' + esc(fmtBytes(c.size)) : ''}${p ? ' · ' + esc(t('m.comics.stoppedAt', { n: p.page + 1 })) : ''}</small></span>
+                <small>${esc(c.fileName)}${c.size ? ' · ' + esc(fmtBytes(c.size)) : ''}${p ? ' · ' + esc(t('m.comics.stoppedAt', { n: p.page + 1 })) : ''}</small></span>
             </button>`;
           }).join('')}
+          ${!ctx.loading && !ctx.error && !ctx.done && ctx.comics.length ? `<button class="m-btn secondary" id="cr-more" ${ctx.loadingMore ? 'disabled' : ''}>${esc(ctx.loadingMore ? t('m.login.connecting') : t('m.comics.more'))}</button>` : ''}
         </div>
       </div>`;
     root.querySelector('#cr-back').onclick = close;
-    root.querySelector('#cr-search').oninput = (e) => { ctx.query = e.target.value; const pos = e.target.selectionStart; renderList(); const el = root.querySelector('#cr-search'); el.focus(); el.setSelectionRange(pos, pos); };
-    root.querySelector('#cr-retry')?.addEventListener('click', loadList);
+    root.querySelector('#cr-more')?.addEventListener('click', loadMore);
+    // a busca vai para o Telegram (rápida mesmo em canais com dezenas de milhares de edições)
+    root.querySelector('#cr-search').oninput = (e) => { ctx.query = e.target.value; clearTimeout(ctx.searchT); ctx.searchT = setTimeout(() => { loadList(true); }, 450); };
+    root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
     root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
   }
 
-  async function loadList() {
-    ctx.loading = true; ctx.error = '';
+  const pageOf = async (offsetId) => {
+    if (api.getComicsPage) return api.getComicsPage(course.id, { limit: 60, offsetId, search: ctx.query.trim() });
+    const all = await api.getComics(course.id);
+    return { items: all, nextOffset: 0, done: true };
+  };
+
+  async function loadList(keepFocus) {
+    ctx.loading = true; ctx.error = ''; ctx.comics = []; ctx.nextOffset = 0; ctx.done = false;
+    const had = keepFocus && document.activeElement && document.activeElement.id === 'cr-search';
     renderList();
+    if (had) { const el = root.querySelector('#cr-search'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    const token = (ctx.listToken = (ctx.listToken || 0) + 1);
     try {
       ctx.progress = (await api.getComicProgress(course.id)) || {};
-      ctx.comics = await api.getComics(course.id);
-    } catch (e) { ctx.error = e.message || String(e); }
+      const r = await pageOf(0);
+      if (token !== ctx.listToken) return;
+      ctx.comics = r.items; ctx.nextOffset = r.nextOffset; ctx.done = r.done;
+    } catch (e) { if (token === ctx.listToken) ctx.error = e.message || String(e); }
+    if (token !== ctx.listToken) return;
     ctx.loading = false;
+    const focused = document.activeElement && document.activeElement.id === 'cr-search';
     renderList();
+    if (focused) { const el = root.querySelector('#cr-search'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
+
+  async function loadMore() {
+    if (ctx.loadingMore || ctx.done) return;
+    ctx.loadingMore = true; renderList();
+    try {
+      const r = await pageOf(ctx.nextOffset);
+      ctx.comics = ctx.comics.concat(r.items); ctx.nextOffset = r.nextOffset; ctx.done = r.done;
+    } catch (e) { ctx.error = e.message || String(e); }
+    ctx.loadingMore = false; renderList();
   }
 
   function stopReader() {
@@ -196,7 +222,7 @@ export function openComics({ api, course, t, onClose }) {
     ctx.reader = { idx, cur: saved ? saved.page : 0, src: null, ui: true, fit: 'width', loading: true };
     renderReader();
     try {
-      const src = await openIssue(api, course, c);
+      const src = await openIssue(api, course, c, (rec, tot) => { const pct = tot ? Math.floor((rec / tot) * 100) : 0; ctx.reader.pct = pct; const el = document.getElementById('cr-pct'); if (el) el.textContent = pct ? ' ' + pct + '%' : ''; });
       if (!ctx.reader || ctx.reader.idx !== idx) { src.destroy && src.destroy(); return; }
       ctx.reader.src = src;
       ctx.reader.loading = false;
@@ -246,7 +272,7 @@ export function openComics({ api, course, t, onClose }) {
     root.innerHTML = `
       <div class="cr-reader ${r.fit === 'height' ? 'fit-height' : 'fit-width'} ${r.ui ? 'show-ui' : ''}">
         <div id="cr-stage" class="cr-stage"><div id="cr-page" class="cr-page"></div></div>
-        ${r.loading ? `<div class="cr-loading"><span class="m-spinner"></span><div>${esc(t('m.comics.opening'))}</div></div>` : ''}
+        ${r.loading ? `<div class="cr-loading"><span class="m-spinner"></span><div>${esc(t('m.comics.opening'))}<span id="cr-pct">${r.pct ? ' ' + r.pct + '%' : ''}</span></div></div>` : ''}
         ${r.error ? `<div class="cr-loading">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(r.error)}</span></div>` : ''}
         <div class="cr-top cr-ui">
           <button class="cr-btn" id="cr-close" aria-label="${esc(t('m.comics.back'))}">${ICON.back}</button>

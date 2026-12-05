@@ -64,6 +64,7 @@ const comics = [
 
 window.api = {
   getComics: async () => comics,
+  getComicsPage: async (cid, o = {}) => { const q = (o.search || '').toLowerCase(); const all = comics.filter((c) => !q || c.title.toLowerCase().includes(q)).slice().reverse(); const start = o.offsetId ? all.findIndex((c) => c.id === o.offsetId) + 1 : 0; const items = all.slice(start, start + 2); return { items, nextOffset: items.length ? items[items.length - 1].id : 0, done: start + 2 >= all.length }; },
   getComicFile: async (cid, id) => (id === 103 ? fakePdf(5) : id === 102 ? await fetch('/dev/real.cbr').then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : fakeCbz(8))) : fakeCbz(8)),
   getComicProgress: async () => comicProg,
   setComicPage: async (cid, id, page) => { comicProg[String(id)] = { page, at: Date.now() }; return true; },

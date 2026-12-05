@@ -494,12 +494,71 @@ class TelegramService extends Emitter {
     return out;
   }
 
+  // Quadrinhos em páginas (canais podem ter dezenas de milhares): da mais nova para a mais antiga.
+  // `search` usa a busca do próprio Telegram (nome do arquivo e legenda). Devolve também de onde continuar.
+  async getComicsPage(courseId, { limit = 60, offsetId = 0, search = '' } = {}) {
+    this.busy();
+    const { Api } = require('telegram');
+    const peer = await this._peer(courseId);
+    const SCAN = 300; // mensagens-documento olhadas por página (nem todas são quadrinhos)
+    const items = [];
+    let last = 0, scanned = 0;
+    for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterDocument(), limit: SCAN, offsetId: Number(offsetId) || 0, search: search || undefined })) {
+      scanned++;
+      last = m.id;
+      const c = messageToComic(m, courseId);
+      if (!c) continue;
+      this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+      items.push(c);
+      if (items.length >= limit) break;
+    }
+    return { items, nextOffset: last, done: scanned < SCAN && items.length < limit };
+  }
+
   // Baixa o arquivo de um quadrinho inteiro (Buffer).
-  async getComicFile(courseId, msgId, format = 'cbz') {
+  // Baixa um documento com várias requisições em paralelo (uma conexão só rende ~0,4 MB/s no celular).
+  // Devolve null se a mensagem não tiver um documento, e o chamador cai no downloadMedia normal.
+  async _downloadParallel(m, onProgress, { workers = 8, part = 512 * 1024 } = {}) {
+    const { Api } = require('telegram');
+    const doc = m && m.media && m.media.document;
+    if (!doc || !doc.size) return null;
+    const size = Number(doc.size);
+    const loc = new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
+    await this.client.getSender(doc.dcId);
+    const out = Buffer.allocUnsafe(size);
+    const total = Math.ceil(size / part);
+    let next = 0, got = 0, failed = null;
+    const one = async () => {
+      while (!failed) {
+        const i = next++;
+        if (i >= total) return;
+        const offset = i * part;
+        let tries = 0;
+        for (;;) {
+          try {
+            const r = await this.client.invoke(new Api.upload.GetFile({ location: loc, offset: require('big-integer')(offset), limit: part, precise: true }), doc.dcId);
+            const bytes = r.bytes;
+            bytes.copy ? bytes.copy(out, offset) : out.set(bytes, offset);
+            got += bytes.length;
+            if (onProgress) onProgress(got, size);
+            break;
+          } catch (e) {
+            if (++tries >= 4) { failed = e; return; }
+            await new Promise((res) => setTimeout(res, 400 * tries));
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(workers, total) }, one));
+    if (failed) throw failed;
+    return out;
+  }
+
+  async getComicFile(courseId, msgId, format = 'cbz', onProgress) {
     this.busy();
     const m = await this.getMessage(String(courseId), Number(msgId));
     if (!m) throw new Error('quadrinho não encontrado');
-    const buf = await this.client.downloadMedia(m, {});
+    const buf = (await this._downloadParallel(m, onProgress)) || (await this.client.downloadMedia(m, {}));
     return format === 'cbr' ? cbrToCbz(buf) : buf; // 'raw' devolve os bytes como vieram (o leitor do celular lê o RAR sozinho)
   }
 
