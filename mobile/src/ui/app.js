@@ -30,6 +30,7 @@ const state = {
   tab: 'home',
   homeFilter: 'all',
   kindFilter: 'all',
+  me: null,
   coursesFilter: 'all',
   coursesQuery: '',
   libQuery: '',
@@ -73,6 +74,7 @@ async function loadData() {
   state.lang = state.settings.lang || 'pt';
   state.sync = st.sync || {};
   state.library = st.library || {};
+  api.me().then((m) => { state.me = m; if (state.tab === 'account') render(); }).catch(() => {});
   state.progress = prog.progress || {};
   state.last = prog.last || null;
   try {
@@ -216,7 +218,43 @@ function renderTabs() {
 // (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
 function isShown(c) { return c.index === true && c.count !== 0 && !c.hidden; }
 function shownCourses() { return state.courses.filter(isShown); }
+// Capas chegam pelo Service Worker. Logo após instalar/atualizar o app ele ainda não controla a página e
+// o 1º pedido falha: tenta de novo algumas vezes antes de desistir (aí fica o degradê com as iniciais).
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.hasAttribute('data-cover')) return;
+  const tries = Number(img.dataset.tries || 0);
+  if (tries >= 3) { img.style.display = 'none'; return; }
+  img.dataset.tries = String(tries + 1);
+  const base = img.getAttribute('src').split('?')[0];
+  setTimeout(() => { img.src = base + '?r=' + Date.now(); }, 900 * (tries + 1));
+}, true);
+
 const KINDS = ['course', 'movie', 'series', 'anime', 'video'];
+
+// Capa sem imagem: degradê estável (pelo título) com as iniciais, em vez de um bloco cinza liso.
+function hueOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
+function coverBg(c) { const h = hueOf(c.title || c.id); return `linear-gradient(155deg, hsl(${h} 52% 36%), hsl(${(h + 42) % 360} 58% 14%))`; }
+function initialsOf(title) {
+  const w = String(title || '?').replace(/^[#\d.\s\-_|]+/, '').split(/\s+/).filter(Boolean);
+  return (((w[0] || '?')[0] || '?') + ((w[1] || '')[0] || '')).toUpperCase();
+}
+function coverInner(c) {
+  return `<div class="m-cover-fallback" style="background:${coverBg(c)}"><span>${esc(initialsOf(c.title))}</span></div><img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">`;
+}
+function metaOf(c, pct) { return pct > 0 ? `${pct}%` : (c.count ? t('m.card.lessons', { n: c.count }) : ''); }
+function agoText(ts) {
+  if (!ts) return '';
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  const rtf = new Intl.RelativeTimeFormat(state.lang === 'pt' ? 'pt-BR' : state.lang, { numeric: 'auto' });
+  if (s < 60) return rtf.format(0, 'second');
+  if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+  if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+  return rtf.format(-Math.round(s / 86400), 'day');
+}
+function settingRow(title, hint, control) {
+  return `<div class="m-setting"><div class="m-setting-text"><div class="m-setting-title">${title}</div>${hint ? `<div class="m-setting-hint">${hint}</div>` : ''}</div>${control}</div>`;
+}
 function kindOf(c) { return KINDS.includes(c.kind) ? c.kind : 'course'; }
 function kindsPresent() { const have = new Set(shownCourses().map(kindOf)); return KINDS.filter((k) => have.has(k)); }
 function cardHtml(c, cls) {
@@ -224,11 +262,11 @@ function cardHtml(c, cls) {
   return `
     <div class="m-car-item" data-open-course="${esc(c.id)}">
       <div class="m-car-cover">
-        <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
-        <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
+        ${coverInner(c)}
+        ${pct > 0 ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}
       </div>
       <div class="m-car-name">${esc(c.title)}</div>
-      <div class="m-car-meta">${pct}%</div>
+      <div class="m-car-meta">${metaOf(c, pct)}</div>
     </div>`;
 }
 function channelStatus(c) {
@@ -253,8 +291,8 @@ function renderHome() {
 
       ${lastCourse ? `
         <div class="m-sec-label">${t('m.home.continue')}</div>
-        <div class="m-hero" data-open-course="${esc(lastCourse.id)}">
-          <img src="${avatarUrl(lastCourse.id, true)}" alt="" onerror="this.style.display='none'">
+        <div class="m-hero" data-open-course="${esc(lastCourse.id)}" style="background:${coverBg(lastCourse)}">
+          <img src="${avatarUrl(lastCourse.id, true)}" alt="" data-cover="1">
           <div class="m-hero-body">
             <div>
               <h2 class="m-hero-title">${esc(lastCourse.title)}</h2>
@@ -303,9 +341,9 @@ function renderCourses() {
           <button class="m-chip ${state.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${t(k === 'all' ? 'm.home.all' : 'm.kind.' + k)}</button>
         `).join('')}
       </div>
-      <div class="m-chips">
+      <div class="m-seg" role="group">
         ${['all', 'inProgress', 'done'].map((f) => `
-          <button class="m-chip ${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>
+          <button class="${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>
         `).join('')}
       </div>
       <div class="m-grid">
@@ -314,13 +352,12 @@ function renderCourses() {
           return `
             <div class="m-card" data-open-course="${esc(c.id)}">
               <div class="m-card-cover">
-                <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
-                <button class="m-card-hide" data-hide-id="${esc(c.id)}" aria-label="${t('m.lib.hide')}">${icons.close ? icons.close(16) : '×'}</button>
+                ${coverInner(c)}
                 <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
               </div>
               <div class="m-card-body">
                 <div class="m-card-title">${esc(c.title)}</div>
-                <div class="m-card-meta">${pct}%</div>
+                <div class="m-card-meta">${metaOf(c, pct)}</div>
               </div>
             </div>
           `;
@@ -348,22 +385,25 @@ function renderLibraries() {
       <h1 class="m-title">${t('m.nav.libraries')}</h1>
       <p class="m-muted">${t('m.lib.help')}</p>
       <input id="lib-search" class="m-input" placeholder="${t('m.lib.search')}" value="${esc(state.libQuery)}">
-      <div style="margin-top:12px">
+      <div class="m-chan-list">
         ${list.map((c) => {
           const status = channelStatus(c);
-          const isCourseIdx = c.index === true && !state.library[c.id];
-          const on = !!state.library[c.id];
           return `
-            <div class="m-row">
-              <div style="min-width:0;flex:1">
-                <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>
-                <div class="m-muted">${t('m.lib.status.' + status)}</div>
+            <div class="m-chan ${c.hidden ? 'is-hidden' : ''}">
+              <div class="m-chan-top">
+                <div class="m-chan-av" style="background:${coverBg(c)}">${esc(initialsOf(c.title))}</div>
+                <div class="m-chan-info">
+                  <div class="m-chan-title">${esc(c.title)}</div>
+                  <div class="m-chan-status s-${status}">${t('m.lib.status.' + status)}</div>
+                </div>
               </div>
-              <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
-                ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'none'].map((k) => `
-                  <option value="${k}" ${selKind(c) === k ? 'selected' : ''}>${t('m.kind.' + k)}</option>`).join('')}
-              </select>
-              <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
+              <div class="m-chan-actions">
+                <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
+                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'none'].map((k) => `
+                    <option value="${k}" ${selKind(c) === k ? 'selected' : ''}>${t('m.kind.' + k)}</option>`).join('')}
+                </select>
+                <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
+              </div>
             </div>
           `;
         }).join('')}
@@ -374,54 +414,67 @@ function renderLibraries() {
 
 function renderAccount() {
   const loggedSync = !!(state.sync && state.sync.email);
+  const name = (state.me && state.me.name) || 'Telegram';
+  const user = state.me && state.me.username ? '@' + state.me.username : '';
+  const sw = (key, on) => `<button class="m-switch ${on ? 'on' : ''}" data-setting="${key}" role="switch" aria-checked="${on ? 'true' : 'false'}"></button>`;
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.account')}</h1>
-      ${loggedSync ? `
-        <div class="m-stack">
-          <div style="font-weight:700;font-size:17px">${esc(state.sync.email)}</div>
-          <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: new Date(state.sync.lastSync).toLocaleString() }) : ''}</div>
-          <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
-          <button id="btn-sync-out" class="m-btn secondary">${t('m.account.signOut')}</button>
+
+      <div class="m-box m-profile">
+        <div class="m-avatar-lg">${esc((name[0] || '?').toUpperCase())}</div>
+        <div class="m-profile-info">
+          <div class="m-profile-name">${esc(name)}</div>
+          ${user ? `<div class="m-muted">${esc(user)}</div>` : ''}
         </div>
-      ` : `
-        <div class="m-stack">
-          <input id="s-email" class="m-input" type="email" placeholder="${t('m.account.email')}">
-          <input id="s-pass" class="m-input" type="password" placeholder="${t('m.account.password')}">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <span class="m-badge ok">${t('m.account.telegramOk')}</span>
+      </div>
+
+      <div class="m-sec-label">${t('m.account.syncTitle')}</div>
+      <div class="m-box">
+        ${loggedSync ? `
+          <div class="m-sync-head">
+            <span class="m-dot ok"></span>
+            <div style="min-width:0">
+              <div class="m-sync-email">${esc(state.sync.email)}</div>
+              <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : ''}</div>
+            </div>
+          </div>
+          <div class="m-btn-row">
+            <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
+            <button id="btn-sync-out" class="m-btn secondary">${t('m.account.signOut')}</button>
+          </div>
+        ` : `
+          <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
+          <div class="m-stack">
+            <input id="s-email" class="m-input" type="email" autocomplete="username" placeholder="${t('m.account.email')}">
+            <input id="s-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
+          </div>
+          <div class="m-btn-row">
             <button id="btn-sync-in" class="m-btn">${t('m.account.signIn')}</button>
             <button id="btn-sync-create" class="m-btn secondary">${t('m.account.create')}</button>
           </div>
-          <p class="m-muted">${t('m.account.syncNote')}</p>
-        </div>
-      `}
+          <p class="m-muted" style="margin:12px 0 0;font-size:12px">${t('m.account.syncNote')}</p>
+        `}
+      </div>
 
       <div class="m-sec-label">${t('m.settings.playback')}</div>
-      <div class="m-row">
-        <span>${t('m.settings.wifiOnly')}</span>
-        <button class="m-switch ${state.settings.wifiOnly ? 'on' : ''}" data-setting="wifiOnly"></button>
-      </div>
-      <div class="m-row">
-        <span>${t('m.settings.autoNext')}</span>
-        <button class="m-switch ${state.settings.autoNext !== false ? 'on' : ''}" data-setting="autoNext"></button>
+      <div class="m-group">
+        ${settingRow(t('m.settings.wifiOnly'), t('m.settings.wifiOnlyHint'), sw('wifiOnly', state.settings.wifiOnly))}
+        ${settingRow(t('m.settings.autoNext'), t('m.settings.autoNextHint'), sw('autoNext', state.settings.autoNext !== false))}
       </div>
 
       <div class="m-sec-label">${t('m.settings.general')}</div>
-      <div class="m-row">
-        <span>${t('m.settings.includeGroups')}</span>
-        <button class="m-switch ${state.settings.includeGroups ? 'on' : ''}" data-setting="includeGroups"></button>
+      <div class="m-group">
+        ${settingRow(t('m.settings.lang'), '', `
+          <div class="m-seg m-seg-inline" role="group">
+            ${[['pt', 'PT'], ['en', 'EN'], ['es', 'ES']].map(([k, l]) => `<button class="${state.lang === k ? 'active' : ''}" data-lang="${k}">${l}</button>`).join('')}
+          </div>`)}
+        ${settingRow(t('m.settings.includeGroups'), t('m.settings.includeGroupsHint'), sw('includeGroups', state.settings.includeGroups))}
       </div>
-      <div class="m-row">
-        <span>${t('m.settings.lang')}</span>
-        <select id="sel-lang" class="m-input" style="width:auto;height:40px">
-          <option value="pt" ${state.lang === 'pt' ? 'selected' : ''}>PT-BR</option>
-          <option value="en" ${state.lang === 'en' ? 'selected' : ''}>EN</option>
-          <option value="es" ${state.lang === 'es' ? 'selected' : ''}>ES</option>
-        </select>
-      </div>
-      <div style="margin-top:20px">
-        <button id="btn-logout-tg" class="m-btn danger">${t('m.settings.logoutTg')}</button>
-      </div>
+
+      <button id="btn-logout-tg" class="m-btn danger" style="margin-top:22px">${t('m.settings.logoutTg')}</button>
+      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:14px">Lectern Mobile</p>
     </div>
   `;
 }
@@ -438,7 +491,7 @@ function renderCourseDetail() {
     <div class="m-app no-tabs">
       <div class="m-detail-hero">
         <button class="m-back-btn" id="btn-back-course" aria-label="${t('m.back')}">${icons.back()}</button>
-        <img src="${avatarUrl(c.id, true)}" alt="" onerror="this.style.display='none'">
+        <img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">
       </div>
       <div class="m-page">
         <h1 class="m-detail-title">${esc(c.title)}</h1>
@@ -743,6 +796,13 @@ function bindMainEvents() {
     };
   });
 
+  document.querySelectorAll('[data-lang]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings = await api.setSettings({ lang: el.dataset.lang });
+      state.lang = el.dataset.lang;
+      render();
+    };
+  });
   document.getElementById('sel-lang')?.addEventListener('change', async (e) => {
     state.settings = await api.setSettings({ lang: e.target.value });
     state.lang = e.target.value;
