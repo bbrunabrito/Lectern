@@ -135,12 +135,18 @@ async function openComicIssue(idx) {
   comicCtx.page = { idx, cur: saved ? saved.page : 0, pages: [] };
   $('#content').innerHTML = `<div class="crumb"><a data-back-comics>${esc(courseTitle(comicCtx.course))}</a>${I.chevR}<span>${esc(c.title || c.fileName)}</span></div><div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
   $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
-  if (!['cbz', 'cbr', 'pdf'].includes(c.format)) {
+  if (!['cbz', 'cbr', 'pdf', 'epub'].includes(c.format)) {
     $('#content').innerHTML = `<div class="empty">${esc(t('comics.unsupported'))}</div>`;
     return;
   }
   try {
     const bytes = await api.getComicFile(comicCtx.course.id, c.id, c.format);
+    if (c.format === 'epub') {
+      comicCtx.page.epub = await openEpubDesktop(bytes);
+      comicCtx.page.pages = Array.from({ length: comicCtx.page.epub.count }, (_, i) => i);
+      renderComicPage();
+      return;
+    }
     if (c.format === 'pdf') {
       const doc = await pdfjsLib.getDocument({ data: bytes, disableFontFace: true }).promise;
       comicCtx.page.pdf = doc;
@@ -202,11 +208,17 @@ async function renderComicPage() {
         <span class="muted">${p.cur + 1} / ${total}</span>
         <button class="btn" id="cNext">${esc(t('comics.next'))} ›</button>
       </div>
-      <div class="comic-page">${p.pdf ? '<canvas id="cImg"></canvas>' : '<img id="cImg" alt="">'}</div>
+      <div class="comic-page">${p.epub ? '<article id="cText" class="cr-text"></article>' : p.pdf ? '<canvas id="cImg"></canvas>' : '<img id="cImg" alt="">'}</div>
     </div>`;
   $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
   $('#cPrev').onclick = () => comicGo(-1);
   $('#cNext').onclick = () => comicGo(1);
+  if (p.epub) {
+    const box = $('#cText');
+    await p.epub.render(p.cur, box);
+    box.onclick = (e) => { const a = e.target.closest && e.target.closest('a[data-spine]'); if (a) { e.preventDefault(); p.cur = Number(a.dataset.spine); saveComicPage(); renderComicPage(); } };
+    return;
+  }
   if (p.pdf) {
     await renderPdfPage($('#cImg'), p.cur);
     return;
@@ -245,3 +257,55 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); comicGo(1); }
   else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); comicGo(-1); }
 });
+
+// ---- EPUB: lê o pacote (zip), segue a ordem dos capítulos e mostra cada um como HTML limpo ----
+async function openEpubDesktop(bytes) {
+  const zip = await JSZip.loadAsync(bytes);
+  const dirname = (q) => (q.includes('/') ? q.slice(0, q.lastIndexOf('/') + 1) : '');
+  const resolve = (baseDir, href) => {
+    let h = String(href || '').split('#')[0].split('?')[0];
+    try { h = decodeURIComponent(h); } catch {}
+    const out = [];
+    for (const seg of (baseDir + h).split('/')) { if (seg === '..') out.pop(); else if (seg && seg !== '.') out.push(seg); }
+    return out.join('/');
+  };
+  const file = (q) => zip.file(q);
+  const text = async (q) => { const f = file(q); return f ? f.async('string') : null; };
+  const xml = (str) => new DOMParser().parseFromString(str, 'application/xml');
+  const container = await text('META-INF/container.xml');
+  const rf = container && xml(container).getElementsByTagName('rootfile')[0];
+  const opfPath = rf && rf.getAttribute('full-path');
+  const opfText = opfPath && (await text(opfPath));
+  if (!opfText) throw new Error('EPUB inválido');
+  const opf = xml(opfText), base = dirname(opfPath), manifest = {};
+  for (const it of opf.getElementsByTagName('item')) manifest[it.getAttribute('id')] = { href: it.getAttribute('href'), type: it.getAttribute('media-type') || '' };
+  const spine = [...opf.getElementsByTagName('itemref')].filter((r) => r.getAttribute('linear') !== 'no')
+    .map((r) => manifest[r.getAttribute('idref')]).filter((m) => m && /html|xml/.test(m.type)).map((m) => resolve(base, m.href));
+  if (!spine.length) throw new Error('NO_PAGES');
+  const MIMES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+  return {
+    count: spine.length,
+    async render(i, el) {
+      const dir = dirname(spine[i]);
+      const doc = new DOMParser().parseFromString((await text(spine[i])) || '', 'text/html');
+      doc.querySelectorAll('script,style,link,meta,title,iframe,object,embed,form,input,button,audio,video,base,noscript').forEach((n) => n.remove());
+      for (const im of [...doc.querySelectorAll('svg image')]) {
+        const h = im.getAttribute('href') || im.getAttribute('xlink:href'), svg = im.closest('svg');
+        if (h && svg) { const img = doc.createElement('img'); img.setAttribute('src', h); svg.replaceWith(img); }
+      }
+      for (const n of doc.querySelectorAll('*')) for (const a of [...n.attributes]) if (/^on/i.test(a.name) || a.name === 'style') n.removeAttribute(a.name);
+      for (const img of [...doc.querySelectorAll('img')]) {
+        const sv = img.getAttribute('src'), f = sv && !/^(data:|https?:)/i.test(sv) ? file(resolve(dir, sv)) : null;
+        if (!f) { img.remove(); continue; }
+        const ext = (sv.split('.').pop() || '').toLowerCase();
+        img.setAttribute('src', bytesToDataUrl(await f.async('uint8array'), MIMES[ext] || 'image/jpeg'));
+        img.removeAttribute('width'); img.removeAttribute('height');
+      }
+      for (const a of doc.querySelectorAll('a[href]')) {
+        const h = a.getAttribute('href'); a.removeAttribute('href');
+        if (!/^(https?:|mailto:)/i.test(h)) { const idx = spine.indexOf(resolve(dir, h)); if (idx >= 0) a.setAttribute('data-spine', String(idx)); }
+      }
+      el.innerHTML = doc.body ? doc.body.innerHTML : '';
+    },
+  };
+}

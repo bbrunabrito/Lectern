@@ -80,6 +80,7 @@ async function loadData() {
   state.base = st.base || '/sw-video';
   state.hasTmdb = api.hasTmdb ? await api.hasTmdb() : false;
   state.favs = api.getFavorites ? await api.getFavorites() : {};
+  state.favLessons = api.getFavoriteLessons ? await api.getFavoriteLessons() : [];
   state._visible = state._visible || [];
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
@@ -333,7 +334,7 @@ document.addEventListener('click', (e) => {
   const key = b.dataset.fav;
   const on = !state.favs[key];
   if (on) state.favs[key] = 1; else delete state.favs[key];
-  api.setFavorite(key, on);
+  Promise.resolve(api.setFavorite(key, on)).then(() => api.getFavoriteLessons && api.getFavoriteLessons()).then((fl) => { if (fl) state.favLessons = fl; });
   document.querySelectorAll(`[data-fav="${CSS.escape(key)}"]`).forEach((x) => { x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
   window.dispatchEvent(new CustomEvent('lectern:fav', { detail: { key, on } }));
   // se a tela está filtrada por favoritos, o item que perdeu o coração sai da lista
@@ -395,6 +396,14 @@ function renderHome() {
         return `
           <div class="m-sec-head"><h3 class="m-sec-title">${t('m.courses.favs')}</h3></div>
           <div class="m-carousel">${favs.slice(0, 20).map((c) => cardHtml(c)).join('')}</div>`;
+      })()}
+
+      ${(() => {
+        const fl = (state.favLessons || []).filter((l) => isFav('l:' + l.courseId + ':' + l.id) && courses.some((c) => c.id === l.courseId));
+        if (!fl.length) return '';
+        return `
+          <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favLessons')}</h3></div>
+          <div class="m-fav-list">${fl.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}"><span>${esc(l.title)}</span>${favBtn('l:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
       })()}
 
       ${(() => {
@@ -836,7 +845,13 @@ function renderPlayer() {
     if (!seeking) seek.value = (video.currentTime / video.duration) * 100;
     timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
     paintSeek();
+    // perto do fim, já aquece o começo do próximo episódio para a troca ser quase instantânea
+    if (next && !warmedNext && video.duration - video.currentTime < Math.min(120, video.duration * 0.15)) {
+      warmedNext = true;
+      Promise.resolve(api.prefetch(state.activeCourse.id, next.id)).catch(() => {});
+    }
   };
+  let warmedNext = false;
   let seeking = false;
   seek.addEventListener('pointerdown', () => { seeking = true; });
   seek.addEventListener('pointerup', () => { seeking = false; });

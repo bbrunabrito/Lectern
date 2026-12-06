@@ -331,3 +331,7 @@ textarea { width: 100%; min-height: 180px; resize: vertical; background: var(--s
 .fav.on { color: #ff5a7a; }
 .ccard .cover .fav { position: absolute; top: 8px; left: 8px; z-index: 2; background: #0005; }
 .lesson .fav { margin-left: auto; }
+
+.cr-text { max-width: 720px; width: 100%; margin: 0 auto; line-height: 1.7; font-size: 17px; text-align: left; overflow-wrap: anywhere; }
+.cr-text img { max-width: 100%; height: auto; display: block; margin: 12px auto; border-radius: 6px; }
+.cr-text a[data-spine] { color: var(--accent, #7aa2ff); cursor: pointer; }

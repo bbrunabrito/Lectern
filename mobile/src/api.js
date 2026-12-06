@@ -53,6 +53,17 @@ export function createMobileApi() {
     getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
     getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
     getFavorites: async () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])),
+    // aulas/filmes favoritos com título (do índice já guardado no aparelho), para a tela Início
+    getFavoriteLessons: async () => {
+      const out = [];
+      for (const [k, v] of Object.entries(store.data.favorites || {})) {
+        if (!v.on || !k.startsWith('l:')) continue;
+        const [, cid, lid] = k.split(':');
+        const it = ((store.data.lessons[cid] || {}).items || []).find((x) => String(x.id) === lid);
+        if (it) out.push({ courseId: cid, id: it.id, title: it.title, at: v.at || 0 });
+      }
+      return out.sort((a, b) => b.at - a.at);
+    },
     setFavorite: async (key, on) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now() }; store.save(); return true; },
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
     setComicPage: async (courseId, itemId, page, pos) => {

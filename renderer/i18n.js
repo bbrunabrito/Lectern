@@ -175,7 +175,7 @@ const STRINGS = {
     'comics.more': 'Load more',
     'comics.empty': 'No comics found in this channel yet.',
     'comics.err': 'Could not open this comic.',
-    'comics.unsupported': 'This format can’t be read yet (only CBZ for now).',
+    'comics.unsupported': 'This format can’t be read yet (CBZ, PDF and EPUB).',
     'comics.noPages': 'No pages found in this file.',
     'comics.prev': 'Previous',
     'comics.next': 'Next',
