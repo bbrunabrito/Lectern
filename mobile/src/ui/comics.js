@@ -11,8 +11,17 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const ICON = {
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  aa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19L8 6l5 13M5 15h6M15 19l3.5-9 3.5 9M16.5 16h4"/></svg>',
+  zoom: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>',
+  invert: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>',
   fit: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
 };
+
+// preferências do leitor de texto (EPUB) e do PDF: guardadas no aparelho
+const PREF_KEY = 'lectern.reader';
+const prefs = (() => { try { return { size: 19, theme: 'dark', font: 'serif', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { size: 19, theme: 'dark', font: 'serif' }; } })();
+const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch {} };
+const ZOOMS = [1, 1.5, 2, 3];
 
 // ---------- fontes de páginas (CBZ / CBR / PDF) ----------
 // Cada fonte devolve { count, render(i, el) } — render coloca a página i dentro do elemento el.
@@ -87,16 +96,19 @@ async function openPdf(bytes) {
   const doc = await pdfjs.getDocument({ data: bytes }).promise;
   return {
     count: doc.numPages,
-    async render(i, el) {
+    pdf: true,
+    async render(i, el, opts = {}) {
       const page = await doc.getPage(i + 1);
+      const z = opts.zoom || 1;
       const maxW = Math.min(window.innerWidth, 1100);
       const base = page.getViewport({ scale: 1 });
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      const vp = page.getViewport({ scale: (maxW / base.width) * ratio });
+      const vp = page.getViewport({ scale: (maxW / base.width) * ratio * z });
       const canvas = document.createElement('canvas');
       canvas.width = vp.width;
       canvas.height = vp.height;
       canvas.className = 'cr-img';
+      if (z > 1) { canvas.style.width = Math.round(maxW * z) + 'px'; canvas.style.maxWidth = 'none'; }
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
       el.replaceChildren(canvas);
     },
@@ -117,6 +129,7 @@ async function openIssue(api, course, comic, onProgress) {
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) return openZip(bytes);
     return openRar(bytes);
   }
+  if (comic.format === 'epub') return (await import('./book.js')).openEpub(bytes);
   return openZip(bytes);
 }
 
@@ -217,19 +230,21 @@ export function openComics({ api, course, t, onClose }) {
     const r = ctx.reader;
     if (!r || !r.src) return;
     const c = ctx.comics[r.idx];
-    ctx.progress[String(c.id)] = { page: r.cur, at: Date.now() };
-    api.setComicPage(course.id, c.id, r.cur).catch(() => {});
+    const pos = r.pos > 0 ? r.pos : 0;
+    ctx.progress[String(c.id)] = { page: r.cur, ...(pos ? { pos } : {}), at: Date.now() };
+    api.setComicPage(course.id, c.id, r.cur, pos).catch(() => {});
   }
 
   async function startReader(idx) {
     const c = ctx.comics[idx];
     const saved = ctx.progress[String(c.id)];
-    ctx.reader = { idx, cur: saved ? saved.page : 0, src: null, ui: true, fit: 'width', loading: true };
+    ctx.reader = { idx, cur: saved ? saved.page : 0, restorePos: saved && saved.pos > 0 ? saved.pos : null, pos: saved && saved.pos > 0 ? saved.pos : 0, src: null, ui: true, fit: 'width', zoom: 1, invert: c.format === 'pdf' && prefs.theme === 'dark', loading: true };
     renderReader();
     try {
       const src = await openIssue(api, course, c, (rec, tot) => { const pct = tot ? Math.floor((rec / tot) * 100) : 0; ctx.reader.pct = pct; const el = document.getElementById('cr-pct'); if (el) el.textContent = pct ? ' ' + pct + '%' : ''; });
       if (!ctx.reader || ctx.reader.idx !== idx) { src.destroy && src.destroy(); return; }
       ctx.reader.src = src;
+      if (src.text) src.onLink = (n) => goPage(n);
       ctx.reader.loading = false;
       if (ctx.reader.cur >= src.count) ctx.reader.cur = Math.max(0, src.count - 1);
       renderReader();
@@ -247,27 +262,61 @@ export function openComics({ api, course, t, onClose }) {
     const next = Math.max(0, Math.min(r.src.count - 1, n));
     if (next === r.cur) return;
     r.cur = next;
+    r.pos = 0; r.restorePos = null;
     clearTimeout(r.saveT);
     r.saveT = setTimeout(flushProgress, 600);
     drawPage();
   }
+
+  // texto do contador: "12 / 300" nas páginas; "Capítulo — 3 / 20" nos livros
+  const countText = (n) => {
+    const r = ctx.reader, total = r.src.count;
+    if (r.src.text) return `${r.src.titles[n] || t('m.reader.chapter', { n: n + 1 })} · ${n + 1}/${total}`;
+    return `${n + 1} / ${total}`;
+  };
 
   async function drawPage() {
     const r = ctx.reader;
     if (!r || !r.src) return;
     const stage = root.querySelector('#cr-stage');
     const mine = ++r.token || (r.token = 1);
-    root.querySelector('#cr-count').textContent = `${r.cur + 1} / ${r.src.count}`;
+    r.ready = false;
+    root.querySelector('#cr-count').textContent = countText(r.cur);
     const slider = root.querySelector('#cr-slider');
     if (slider) slider.value = String(r.cur);
     stage.scrollTop = 0;
     stage.classList.add('is-busy');
     try {
-      await r.src.render(r.cur, root.querySelector('#cr-page'));
+      await r.src.render(r.cur, root.querySelector('#cr-page'), { zoom: r.zoom });
     } catch (e) {
       if (r.token === mine) root.querySelector('#cr-page').innerHTML = `<div class="cr-empty">${esc(t('m.comics.pageErr'))}</div>`;
     }
-    if (r.token === mine) { stage.classList.remove('is-busy'); stage.scrollTop = 0; }
+    if (r.token === mine) {
+      stage.classList.remove('is-busy');
+      const max = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      stage.scrollTop = r.toBottom ? max : r.restorePos != null ? r.restorePos * max : 0;
+      r.toBottom = false; r.restorePos = null;
+      r.ready = true; // só a partir daqui a rolagem conta como "onde parei"
+    }
+  }
+
+  // livro: toque nas laterais rola uma tela; no fim/início passa para o capítulo seguinte/anterior
+  function pageScroll(dir) {
+    const r = ctx.reader, stage = root.querySelector('#cr-stage');
+    const max = stage.scrollHeight - stage.clientHeight;
+    if (dir > 0 && stage.scrollTop >= max - 4) goPage(r.cur + 1);
+    else if (dir < 0 && stage.scrollTop <= 4) { r.toBottom = true; goPage(r.cur - 1); }
+    else stage.scrollBy({ top: dir * stage.clientHeight * 0.88, behavior: 'smooth' });
+  }
+
+  function applyReaderLook() {
+    const r = ctx.reader, el = root.querySelector('.cr-reader');
+    if (!r || !el) return;
+    el.style.setProperty('--bk-size', prefs.size + 'px');
+    el.classList.remove('theme-dark', 'theme-sepia', 'theme-light', 'font-serif', 'font-sans');
+    el.classList.add('theme-' + prefs.theme, 'font-' + prefs.font);
+    el.classList.toggle('is-zoom', r.zoom > 1);
+    el.classList.toggle('invert', !!r.invert);
   }
 
   function renderReader() {
@@ -275,31 +324,62 @@ export function openComics({ api, course, t, onClose }) {
     const c = ctx.comics[r.idx];
     const hasSrc = !!r.src;
     root.innerHTML = `
-      <div class="cr-reader ${r.fit === 'height' ? 'fit-height' : 'fit-width'} ${r.ui ? 'show-ui' : ''}">
+      <div class="cr-reader ${r.fit === 'height' ? 'fit-height' : 'fit-width'} ${r.ui ? 'show-ui' : ''} ${hasSrc && r.src.text ? 'is-text' : ''}">
         <div id="cr-stage" class="cr-stage"><div id="cr-page" class="cr-page"></div></div>
         ${r.loading ? `<div class="cr-loading"><span class="m-spinner"></span><div>${esc(t('m.comics.opening'))}<span id="cr-pct">${r.pct ? ' ' + r.pct + '%' : ''}</span></div></div>` : ''}
         ${r.error ? `<div class="cr-loading">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(r.error)}</span></div>` : ''}
         <div class="cr-top cr-ui">
           <button class="cr-btn" id="cr-close" aria-label="${esc(t('m.comics.back'))}">${ICON.back}</button>
           <div class="cr-title">${esc(c.title || c.fileName)}</div>
-          ${hasSrc ? `<button class="cr-btn" id="cr-fit" aria-label="${esc(t('m.comics.fit'))}">${ICON.fit}</button>` : ''}
+          ${hasSrc && r.src.text ? `<button class="cr-btn" id="cr-aa" aria-label="${esc(t('m.reader.look'))}">${ICON.aa}</button>` : ''}
+          ${hasSrc && r.src.pdf ? `<button class="cr-btn" id="cr-invert" aria-label="${esc(t('m.reader.invert'))}">${ICON.invert}</button><button class="cr-btn" id="cr-zoom" aria-label="${esc(t('m.reader.zoom'))}">${ICON.zoom}</button>` : ''}
+          ${hasSrc && !r.src.text ? `<button class="cr-btn" id="cr-fit" aria-label="${esc(t('m.comics.fit'))}">${ICON.fit}</button>` : ''}
         </div>
+        ${hasSrc && r.src.text ? `<div id="cr-panel" class="cr-panel cr-ui">
+          <div class="cr-prow"><span>${esc(t('m.reader.size'))}</span><div class="cr-seg"><button data-size="-1">A−</button><b id="cr-size-v">${prefs.size}</b><button data-size="1">A+</button></div></div>
+          <div class="cr-prow"><span>${esc(t('m.reader.theme'))}</span><div class="cr-seg">${['dark', 'sepia', 'light'].map((k) => `<button data-theme="${k}" class="${prefs.theme === k ? 'on' : ''}">${esc(t('m.reader.' + k))}</button>`).join('')}</div></div>
+          <div class="cr-prow"><span>${esc(t('m.reader.font'))}</span><div class="cr-seg">${['serif', 'sans'].map((k) => `<button data-font="${k}" class="${prefs.font === k ? 'on' : ''}">${esc(t('m.reader.' + k))}</button>`).join('')}</div></div>
+        </div>` : ''}
         ${hasSrc ? `<div class="cr-bottom cr-ui">
-          <span id="cr-count" class="cr-count">${r.cur + 1} / ${r.src.count}</span>
+          <span id="cr-count" class="cr-count">${esc(countText(r.cur))}</span>
           <input id="cr-slider" class="m-seek" type="range" min="0" max="${r.src.count - 1}" value="${r.cur}">
         </div>` : ''}
       </div>`;
     root.querySelector('#cr-close').onclick = () => { stopReader(); loadListFast(); };
     if (!hasSrc) return;
-    root.querySelector('#cr-fit').onclick = (e) => {
+    applyReaderLook();
+    const fitBtn = root.querySelector('#cr-fit');
+    if (fitBtn) fitBtn.onclick = (e) => {
       e.stopPropagation();
       r.fit = r.fit === 'width' ? 'height' : 'width';
       root.querySelector('.cr-reader').classList.toggle('fit-height', r.fit === 'height');
       root.querySelector('.cr-reader').classList.toggle('fit-width', r.fit === 'width');
     };
+    const zoomBtn = root.querySelector('#cr-zoom');
+    if (zoomBtn) zoomBtn.onclick = (e) => { e.stopPropagation(); r.zoom = ZOOMS[(ZOOMS.indexOf(r.zoom) + 1) % ZOOMS.length]; r.restorePos = r.pos; applyReaderLook(); drawPage(); };
+    const invBtn = root.querySelector('#cr-invert');
+    if (invBtn) invBtn.onclick = (e) => { e.stopPropagation(); r.invert = !r.invert; applyReaderLook(); };
+    const aaBtn = root.querySelector('#cr-aa');
+    if (aaBtn) {
+      const panel = root.querySelector('#cr-panel');
+      aaBtn.onclick = (e) => { e.stopPropagation(); panel.classList.toggle('open'); };
+      panel.onclick = (e) => {
+        e.stopPropagation();
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.size) prefs.size = Math.max(14, Math.min(32, prefs.size + Number(b.dataset.size)));
+        if (b.dataset.theme) prefs.theme = b.dataset.theme;
+        if (b.dataset.font) prefs.font = b.dataset.font;
+        savePrefs();
+        root.querySelector('#cr-size-v').textContent = prefs.size;
+        panel.querySelectorAll('[data-theme]').forEach((x) => x.classList.toggle('on', x.dataset.theme === prefs.theme));
+        panel.querySelectorAll('[data-font]').forEach((x) => x.classList.toggle('on', x.dataset.font === prefs.font));
+        applyReaderLook();
+      };
+    }
     const slider = root.querySelector('#cr-slider');
     slider.onclick = (e) => e.stopPropagation();
-    slider.oninput = () => { root.querySelector('#cr-count').textContent = `${Number(slider.value) + 1} / ${r.src.count}`; };
+    slider.oninput = () => { root.querySelector('#cr-count').textContent = countText(Number(slider.value)); };
     slider.onchange = () => goPage(Number(slider.value));
 
     // toque: terço esquerdo volta, terço direito avança, centro mostra/esconde os controles; arrastar de lado troca de página
@@ -311,21 +391,33 @@ export function openComics({ api, course, t, onClose }) {
       if (moved || !e.changedTouches.length) return;
       const p = e.changedTouches[0];
       const dx = p.clientX - sx, dy = p.clientY - sy;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { goPage(r.cur + (dx < 0 ? 1 : -1)); return; }
+      if (!r.src.text && r.zoom <= 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { goPage(r.cur + (dx < 0 ? 1 : -1)); return; }
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && Date.now() - st < 350) {
         const w = stage.clientWidth;
-        if (p.clientX < w * 0.28) goPage(r.cur - 1);
-        else if (p.clientX > w * 0.72) goPage(r.cur + 1);
+        root.querySelector('#cr-panel')?.classList.remove('open');
+        const go = (d) => (r.src.text ? pageScroll(d) : goPage(r.cur + d));
+        if (p.clientX < w * 0.28) go(-1);
+        else if (p.clientX > w * 0.72) go(1);
         else { r.ui = !r.ui; root.querySelector('.cr-reader').classList.toggle('show-ui', r.ui); }
       }
     }, { passive: true });
     stage.addEventListener('click', (e) => { // mouse / emulação (sem touch)
       if (e.pointerType === 'touch' || 'ontouchstart' in window) return;
       const w = stage.clientWidth;
-      if (e.clientX < w * 0.28) goPage(r.cur - 1);
-      else if (e.clientX > w * 0.72) goPage(r.cur + 1);
+      root.querySelector('#cr-panel')?.classList.remove('open');
+      const go = (d) => (r.src.text ? pageScroll(d) : goPage(r.cur + d));
+      if (e.clientX < w * 0.28) go(-1);
+      else if (e.clientX > w * 0.72) go(1);
       else { r.ui = !r.ui; root.querySelector('.cr-reader').classList.toggle('show-ui', r.ui); }
     });
+    // onde parei dentro da página/capítulo (fração da rolagem), salvo com um pequeno atraso
+    stage.addEventListener('scroll', () => {
+      if (!r.ready) return;
+      const max = stage.scrollHeight - stage.clientHeight;
+      r.pos = max > 0 ? stage.scrollTop / max : 0;
+      clearTimeout(r.saveT);
+      r.saveT = setTimeout(flushProgress, 900);
+    }, { passive: true });
     drawPage();
   }
 

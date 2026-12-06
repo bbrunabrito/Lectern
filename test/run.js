@@ -75,6 +75,9 @@ function get(url, headers = {}) {
     assert.strictEqual(messageToComic(doc('manga.pdf', 'application/pdf'), 'c').format, 'pdf');
     assert.strictEqual(messageToComic(doc('filme.mp4', 'video/mp4'), 'c'), null);
     assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
+    assert.strictEqual(comicFormat('livro.epub', ''), 'epub');
+    assert.strictEqual(comicFormat('', 'application/epub+zip'), 'epub');
+    assert.strictEqual(messageToComic(doc('livro.epub', 'application/epub+zip'), 'c').format, 'epub');
     assert.strictEqual(messageToComic({ id: 1 }, 'c'), null);
   });
 

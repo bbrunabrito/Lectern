@@ -103,10 +103,10 @@ async function boot() {
     return { items: all.slice(from, from + lim), nextOffset: from + lim, done: from + lim >= all.length };
   });
   h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
-  h('setComicPage', (courseId, itemId, page) => {
+  h('setComicPage', (courseId, itemId, page, pos) => {
     const all = (store.data.comics ||= {});
     const cid = String(courseId);
-    (all[cid] ||= {})[String(itemId)] = { page: Number(page) || 0, at: Date.now() };
+    (all[cid] ||= {})[String(itemId)] = { page: Number(page) || 0, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), at: Date.now() };
     store.save();
     return true;
   });

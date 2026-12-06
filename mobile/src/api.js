@@ -43,9 +43,9 @@ export function createMobileApi() {
     getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
     getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
-    setComicPage: async (courseId, itemId, page) => {
+    setComicPage: async (courseId, itemId, page, pos) => {
       const all = (store.data.comics ||= {});
-      (all[String(courseId)] ||= {})[String(itemId)] = { page, at: Date.now() };
+      (all[String(courseId)] ||= {})[String(itemId)] = { page, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), at: Date.now() };
       store.save();
       return true;
     },

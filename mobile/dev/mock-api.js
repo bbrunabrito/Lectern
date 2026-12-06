@@ -36,6 +36,23 @@ async function fakeCbz(pages) {
   }
   return new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
 }
+// EPUB de exemplo: 3 capítulos com título, texto longo, imagem, link interno e sumário (nav).
+async function fakeEpub() {
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip');
+  zip.file('META-INF/container.xml', '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  zip.file('OEBPS/content.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Livro de Exemplo</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="text/c2.xhtml" media-type="application/xhtml+xml"/><item id="c3" href="c3.xhtml" media-type="application/xhtml+xml"/><item id="img" href="img/capa.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine></package>');
+  zip.file('OEBPS/nav.xhtml', '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">Prólogo</a></li><li><a href="text/c2.xhtml">A Viagem</a></li><li><a href="c3.xhtml">Epílogo</a></li></ol></nav></body></html>');
+  const para = (n) => Array.from({ length: n }, (_, i) => '<p>Este é o parágrafo ' + (i + 1) + ' do capítulo, escrito só para testar a rolagem e o tamanho da fonte do leitor de livros. Ele repete frases longas para ocupar várias linhas e mostrar como o texto quebra em telas largas e estreitas, em retrato e em paisagem.</p>').join('');
+  zip.file('OEBPS/c1.xhtml', '<html><head><style>p{color:red}</style></head><body><h1>Prólogo</h1><img src="img/capa.png" alt=""/>' + para(14) + '<p><a href="text/c2.xhtml">Ir para o capítulo 2</a></p></body></html>');
+  zip.file('OEBPS/text/c2.xhtml', '<html><body><h1>A Viagem</h1>' + para(30) + '</body></html>');
+  zip.file('OEBPS/c3.xhtml', '<html><body><h1>Epílogo</h1>' + para(8) + '</body></html>');
+  const c = document.createElement('canvas'); c.width = 600; c.height = 300;
+  const g = c.getContext('2d'); g.fillStyle = '#2b6cb0'; g.fillRect(0, 0, 600, 300); g.fillStyle = '#fff'; g.font = 'bold 60px sans-serif'; g.fillText('Capa', 40, 170);
+  zip.file('OEBPS/img/capa.png', await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
+  return new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
+}
 function fakePdf(pages) {
   const NL = String.fromCharCode(10);
   const objs = []; const kids = [];
@@ -60,12 +77,13 @@ const comics = [
   { id: 101, courseId: '9', title: 'Homem-Aranha #1', fileName: 'Homem-Aranha 001.cbz', format: 'cbz', size: 48e6 },
   { id: 102, courseId: '9', title: 'Homem-Aranha #2', fileName: 'Homem-Aranha 002.cbr', format: 'cbr', size: 52e6 },
   { id: 103, courseId: '9', title: 'Manual (PDF)', fileName: 'manual.pdf', format: 'pdf', size: 3e6 },
+  { id: 104, courseId: '9', title: 'Livro de Exemplo', fileName: 'livro.epub', format: 'epub', size: 2e6 },
 ];
 
 window.api = {
   getComics: async () => comics,
   getComicsPage: async (cid, o = {}) => { const q = (o.search || '').toLowerCase(); const all = comics.filter((c) => !q || c.title.toLowerCase().includes(q)).slice().reverse(); const start = o.offsetId ? all.findIndex((c) => c.id === o.offsetId) + 1 : 0; const items = all.slice(start, start + 2); return { items, nextOffset: items.length ? items[items.length - 1].id : 0, done: start + 2 >= all.length }; },
-  getComicFile: async (cid, id) => (id === 103 ? fakePdf(5) : id === 102 ? await fetch('/dev/real.cbr').then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : fakeCbz(8))) : fakeCbz(8)),
+  getComicFile: async (cid, id) => (id === 104 ? await fakeEpub() : id === 103 ? fakePdf(5) : id === 102 ? await fetch('/dev/real.cbr').then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : fakeCbz(8))) : fakeCbz(8)),
   getComicProgress: async () => comicProg,
   setComicPage: async (cid, id, page) => { comicProg[String(id)] = { page, at: Date.now() }; return true; },
   state: async () => ({ base: '/sw-video', hasCredentials: !location.search.includes('login'), hasSession: true, settings, sync, library: {} }),

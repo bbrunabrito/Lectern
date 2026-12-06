@@ -57,7 +57,7 @@ function messageToLesson(m, courseId) {
 }
 
 // Quadrinhos: arquivos .cbz / .cbr / .pdf enviados como documento no Telegram.
-const COMIC_EXT_RE = /\.(cbz|cbr|pdf)$/i;
+const COMIC_EXT_RE = /\.(cbz|cbr|pdf|epub)$/i;
 
 function comicFormat(fileName, mime = '') {
   const ext = (COMIC_EXT_RE.exec(String(fileName || '')) || [])[1];
@@ -65,6 +65,7 @@ function comicFormat(fileName, mime = '') {
   if (mime === 'application/vnd.comicbook+zip') return 'cbz';
   if (mime === 'application/x-cbr') return 'cbr';
   if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'application/epub+zip') return 'epub';
   return null;
 }
 
