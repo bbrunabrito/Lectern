@@ -449,6 +449,17 @@ function get(url, headers = {}) {
     assert.strictEqual(m.comics.c[2].page, 1);
   });
 
+  await ok('conta: renovar o token guarda o novo refresh_token (não apaga a sessão)', async () => {
+    const { SyncService } = require('../core/sync');
+    const secrets = { syncRefresh: 'velho', syncUid: 'u' };
+    const store = { data: { sync: { email: 'a@b.c' } }, file: 'x', getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret() {}, save() {}, flush() {} };
+    const s = new SyncService(store);
+    s._saveSession({ access_token: 'T', id_token: 'T', refresh_token: 'novo', user_id: 'u', expires_in: '3600' });
+    assert.strictEqual(secrets.syncRefresh, 'novo');
+    s._saveSession({ idToken: 'T2', refreshToken: 'login', localId: 'u', expiresIn: '3600' }, 'a@b.c');
+    assert.strictEqual(secrets.syncRefresh, 'login');
+  });
+
   srv.stop();
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });

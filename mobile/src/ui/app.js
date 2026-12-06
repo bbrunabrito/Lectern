@@ -524,11 +524,13 @@ function renderAccount() {
               <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : ''}</div>
             </div>
           </div>
+          <div id="sync-msg" class="m-muted" style="margin:0 0 10px"></div>
           <div class="m-btn-row">
             <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
             <button id="btn-sync-out" class="m-btn secondary">${t('m.account.signOut')}</button>
           </div>
         ` : `
+          ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
           <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
           <div class="m-stack">
             <input id="s-email" class="m-input" type="email" autocomplete="username" placeholder="${t('m.account.email')}">
@@ -903,8 +905,21 @@ function bindMainEvents() {
     render();
   });
 
-  document.getElementById('btn-sync-now')?.addEventListener('click', async () => {
-    await api.syncNow();
+  document.getElementById('btn-sync-now')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget, msg = document.getElementById('sync-msg');
+    btn.disabled = true; btn.textContent = t('m.account.syncing');
+    if (msg) { msg.textContent = ''; msg.className = 'm-muted'; }
+    try {
+      await api.syncNow();
+    } catch (e) {
+      const m = e.message || '';
+      if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED|NOT_SIGNED_IN|CREDENTIAL_TOO_OLD/.test(m)) { // sessão da conta venceu: volta para o login
+        await api.syncSignOut(); state.sync = {}; state.syncExpired = true; render(); return;
+      }
+      btn.disabled = false; btn.textContent = t('m.account.syncNow');
+      if (msg) { msg.className = 'm-err'; msg.textContent = t('m.account.syncFail', { err: m }); }
+      return;
+    }
     await loadData();
     render();
   });
@@ -933,7 +948,7 @@ function bindMainEvents() {
         return;
       }
     }
-    await loadData(); render();
+    state.syncExpired = false; await loadData(); render();
   };
   document.getElementById('btn-sync-in')?.addEventListener('click', () => accountAuthHere(false));
   document.getElementById('btn-sync-create')?.addEventListener('click', () => accountAuthHere(true));
