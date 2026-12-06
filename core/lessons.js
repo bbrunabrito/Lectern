@@ -7,9 +7,12 @@ function cleanTitle(caption, fileName, fallback) {
       const l = line
         .replace(/https?:\/\/\S+/g, '')
         .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, ' ')
+        .replace(/^\s*=\s*/, '')
+        .replace(/\s*[-–—]?\s*indexado por\s+@\S+.*$/i, '')
         .replace(/\s+/g, ' ')
         .trim();
-      if (l.length >= 2) { t = l; break; }
+      // linhas genéricas ("ext", "Dia 3") não servem de título: segue para a próxima
+      if (l.length >= 2 && !/^(ext|extra|dia \d+|m[oó]dulo \d+)$/i.test(l)) { t = l; break; }
     }
   }
   if (!t && fileName) {

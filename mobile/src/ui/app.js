@@ -625,9 +625,9 @@ function renderCourseDetail() {
 
   return `
     <div class="m-app no-tabs">
-      <div class="m-detail-hero">
+      <div class="m-detail-hero" data-course="${esc(String(c.id))}">
         <button class="m-back-btn" id="btn-back-course" aria-label="${t('m.back')}">${icons.back()}</button>
-        <img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">
+        ${coverInner(c)}
       </div>
       <div class="m-page">
         <h1 class="m-detail-title">${esc(c.title)}</h1>
@@ -847,7 +847,15 @@ function renderPlayer() {
 function render() {
   if (state.playerLesson) return renderPlayer();
   if (state.activeCourse) {
-    root.innerHTML = renderCourseDetail();
+    const html = renderCourseDetail();
+    const hero = root.querySelector('.m-detail-hero');
+    const pg = hero && hero.parentElement.querySelector(':scope > .m-page');
+    if (hero && pg && hero.dataset.course === String(state.activeCourse.id)) {
+      // mesma tela: troca só o conteúdo, sem recriar a capa (evita piscar)
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      pg.innerHTML = tmp.querySelector('.m-page').innerHTML;
+    } else root.innerHTML = html;
     bindCourseDetail();
     return;
   }

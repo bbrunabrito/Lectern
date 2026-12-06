@@ -1,4 +1,4 @@
-const { messageToLesson, messageToComic } = require('./lessons');
+const { messageToLesson, messageToComic, cleanTitle } = require('./lessons');
 const { cbrToCbz } = require('./comics-archive');
 const { isIndexText, parseIndex, lessonTag } = require('./course-index');
 const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('./movies');
@@ -479,7 +479,8 @@ class TelegramService extends Emitter {
     if (refresh) { try { await this._checkIndex(courseId); } catch {} }
     // Seção/submódulo de cada aula, conforme o índice do canal.
     const sec = this._sections(courseId);
-    return items.map((l) => {
+    return items.map((l0) => {
+      const l = !isLib && l0.caption ? { ...l0, title: cleanTitle(l0.caption, l0.fileName, '') || l0.title } : l0; // títulos recalculados (listas antigas tinham "ext")
       const s = sec[lessonTag(l.caption)];
       return s ? { ...l, section: s.section, sub: s.sub } : l;
     });
