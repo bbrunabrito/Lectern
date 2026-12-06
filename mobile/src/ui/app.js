@@ -390,6 +390,14 @@ function renderHome() {
       ` : ''}
 
       ${(() => {
+        const favs = courses.filter((c) => isFav('c:' + c.id));
+        if (!favs.length) return '';
+        return `
+          <div class="m-sec-head"><h3 class="m-sec-title">${t('m.courses.favs')}</h3></div>
+          <div class="m-carousel">${favs.slice(0, 20).map((c) => cardHtml(c)).join('')}</div>`;
+      })()}
+
+      ${(() => {
         const kinds = kindsPresent();
         if (!kinds.length) return `<p class="m-muted">${t('m.home.empty')}</p>`;
         return kinds.map((k) => {

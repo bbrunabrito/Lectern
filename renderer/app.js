@@ -2,13 +2,24 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const FAV_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 5 6.3 5c2 0 3.4 1 4.2 2.3h3C14.3 6 15.7 5 17.7 5 21 5 23.1 8.3 21.6 11.7 19.5 16.4 12 21 12 21z"/></svg>';
+const favBtn = (key) => `<span class="fav${state.favs[key] ? ' on' : ''}" role="button" data-fav="${esc(key)}">${FAV_SVG}</span>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-fav]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const key = b.dataset.fav, on = !state.favs[key];
+  if (on) state.favs[key] = 1; else delete state.favs[key];
+  api.setFavorite(key, on);
+  document.querySelectorAll(`[data-fav="${CSS.escape(key)}"]`).forEach((x) => x.classList.toggle('on', on));
+}, true);
 const enc = encodeURIComponent;
 // Images that fail to load (no avatar/thumbnail) are removed; inline handlers are blocked by the CSP.
 document.addEventListener('error', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.remove(); }, true);
 
 const state = {
   base: '', settings: {}, courses: [], progress: {}, dismissed: {}, last: null, me: null, drive: null,
-  query: '', tab: 'all',
+  query: '', tab: 'all', favs: {},
   view: null, // {type:'home'|'courses'|'progress'} | {type:'course', ...} | {type:'drive', ...}
 };
 
@@ -153,6 +164,7 @@ function modulesOf(lessons) {
 async function boot() {
   const st = await api.state();
   state.base = st.base; state.settings = st.settings;
+  try { state.favs = (await api.getFavorites()) || {}; } catch {}
   LANG = st.settings.lang || 'en';
   applyStatic();
   $('#optGroups').checked = !!st.settings.includeGroups;
@@ -397,7 +409,7 @@ function courseCard(c) {
   const status = p.pct === 100 ? t('status.done') : p.started ? t('status.doing') : t('status.new');
   return `<div class="ccard" data-id="${esc(c.id)}">
     <div class="cover" style="background:${colorFor(c.title)}">${c.source === 'drive' ? I.folder : esc(initials(courseTitle(c)))}${coverImg(c)}
-      ${c.count != null ? `<span class="pill ${p.pct === 100 ? '' : 'accent'}">${p.pct}%</span>` : ''}
+      ${c.count != null ? `<span class="pill ${p.pct === 100 ? '' : 'accent'}">${p.pct}%</span>` : ''}${favBtn('c:' + c.id)}
       <div class="when">${p.lastAt ? `${esc(t('card.lastAccess'))}<b>${fmtDay(p.lastAt)}</b>` : esc(t('card.notStarted'))}</div></div>
     <div class="info">
       <div class="row1"><h3>${esc(courseTitle(c))}</h3></div>
@@ -827,7 +839,7 @@ function renderOutline() {
         const active = l.id === v.current;
         return head + `<div class="lesson ${active ? 'active' : ''} ${p.done ? 'done' : ''} ${l.blocked ? 'locked' : ''}" data-id="${esc(l.id)}" ${l.blocked ? `title="${esc(t('ol.blockedTitle'))}"` : ''}>
           <div class="st">${p.done ? I.check : l.blocked ? I.lock : active ? I.play : I.dot}</div>
-          <div class="lt"><b>${esc(nice(l.title))}</b><small>${l.blocked ? esc(t('ol.blocked')) : fmtDur(l.duration)}${part > 2 ? `<span class="mini"><i style="width:${part}%"></i></span>` : ''}</small></div></div>`;
+          <div class="lt"><b>${esc(nice(l.title))}</b><small>${l.blocked ? esc(t('ol.blocked')) : fmtDur(l.duration)}${part > 2 ? `<span class="mini"><i style="width:${part}%"></i></span>` : ''}</small></div></div>${favBtn('l:' + (l.courseId || v.course.id) + ':' + l.id)}</div>`;
       }).join('') + '</div>';
     }
     html += '</div>';

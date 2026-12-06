@@ -73,7 +73,7 @@ async function handleTelegramVideo(request, courseId, lessonId) {
           port.close();
         },
       },
-      new CountQueuingStrategy({ highWaterMark: 4 })
+      new CountQueuingStrategy({ highWaterMark: 16})
     );
 
     port.onmessage = (e) => {
