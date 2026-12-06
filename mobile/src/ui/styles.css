@@ -533,6 +533,12 @@ body.cr-open { overflow: hidden; }
 .cr-meta b { font-size: 15px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .cr-meta small { font-size: 12px; color: var(--text-2); }
 .cr-empty { text-align: center; color: var(--text-2); padding: 40px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.cr-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+.cr-chips::-webkit-scrollbar { display: none; }
+.cr-chip { flex: 0 0 auto; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; }
+.cr-chip.on { background: var(--accent, #5b6cff); border-color: transparent; color: #fff; }
+.cr-selects { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cr-select { min-width: 0; width: 100%; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
 
 .cr-reader { position: absolute; inset: 0; background: #000; }
 .cr-stage { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y pinch-zoom; }

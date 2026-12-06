@@ -296,6 +296,9 @@ textarea { width: 100%; min-height: 180px; resize: vertical; background: var(--s
 @media (max-width: 1280px) { #rail { display: none; } }
 
 /* ---------- quadrinhos */
+.comic-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.comic-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-right: auto; }
+.comic-filters select { padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
 .comic-list { display: flex; flex-direction: column; gap: 6px; }
 .comic-row { display: flex; gap: 14px; align-items: center; text-align: left; padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: inherit; cursor: pointer; font: inherit; }
 .comic-row:hover { background: var(--surface2); }

@@ -21,7 +21,7 @@ const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif:
 
 // Abre a lista de edições de um canal de quadrinhos (em páginas; canais grandes têm dezenas de milhares).
 async function openComics(course) {
-  comicCtx = { course, comics: [], page: null, progress: {}, search: '', next: 0, done: false, loading: false, seq: 0 };
+  comicCtx = { course, comics: [], page: null, progress: {}, search: '', next: 0, done: false, loading: false, seq: 0, filters: { format: '', status: '', sort: 'new' } };
   state.view = { type: 'comics' }; // o filtro de cursos do app.js não deve mexer nesta tela
   state.query = '';
   renderChromeComics();
@@ -73,16 +73,57 @@ function renderChromeComics() {
   $('#rail').innerHTML = '';
 }
 
+// Filtros e ordenação sobre as edições já carregadas (a busca de texto continua no Telegram).
+const COMIC_FORMATS = ['', 'cbz', 'cbr', 'pdf', 'epub'];
+const COMIC_SORTS = ['new', 'old', 'name', 'size'];
+
+function visibleComics() {
+  const f = comicCtx.filters;
+  const progress = comicCtx.progress || {};
+  let out = comicCtx.comics.map((c, i) => ({ c, i }));
+  if (f.format) out = out.filter(({ c }) => c.format === f.format);
+  if (f.status === 'new') out = out.filter(({ c }) => !progress[String(c.id)]);
+  else if (f.status === 'started') out = out.filter(({ c }) => !!progress[String(c.id)]);
+  if (f.sort === 'old') out.reverse();
+  else if (f.sort === 'name') out.sort((a, b) => naturalCompare(a.c.title || a.c.fileName, b.c.title || b.c.fileName));
+  else if (f.sort === 'size') out.sort((a, b) => (b.c.size || 0) - (a.c.size || 0));
+  return out;
+}
+
 function renderComicList() {
-  const list = comicCtx.comics || [];
-  if (!list.length) { $('#content').innerHTML = `<div class="empty">${esc(t('comics.empty'))}</div>`; return; }
-  const rows = list.map((c, i) => `
+  const f = comicCtx.filters;
+  const all = comicCtx.comics || [];
+  if (!all.length) { $('#content').innerHTML = `<div class="empty">${esc(t('comics.empty'))}</div>`; return; }
+  const list = visibleComics();
+  const bar = `
+    <div class="comic-filters">
+      <div class="comic-chips">${COMIC_FORMATS.map((x) => `<button class="chip${f.format === x ? ' on' : ''}" data-fmt="${x}">${x ? x.toUpperCase() : esc(t('comics.fAll'))}</button>`).join('')}</div>
+      <select id="comicStatus" aria-label="${esc(t('comics.fStatus'))}">
+        <option value="">${esc(t('comics.fAll'))}</option>
+        <option value="new" ${f.status === 'new' ? 'selected' : ''}>${esc(t('comics.stNew'))}</option>
+        <option value="started" ${f.status === 'started' ? 'selected' : ''}>${esc(t('comics.stStarted'))}</option>
+      </select>
+      <select id="comicSort" aria-label="${esc(t('comics.fSort'))}">
+        ${COMIC_SORTS.map((s) => `<option value="${s}" ${f.sort === s ? 'selected' : ''}>${esc(t('comics.sort.' + s))}</option>`).join('')}
+      </select>
+    </div>`;
+  const progress = comicCtx.progress || {};
+  const rows = list.map(({ c, i }) => {
+    const p = progress[String(c.id)];
+    return `
     <button class="comic-row" data-comic-idx="${i}">
       <span class="comic-no">${i + 1}</span>
-      <span class="comic-meta"><b>${esc(c.title || c.fileName)}</b><small class="muted">${esc(c.fileName)} · ${esc(c.format.toUpperCase())}${c.size ? ' · ' + esc(formatBytes(c.size)) : ''}</small></span>
-    </button>`).join('');
-  $('#content').innerHTML = `<div class="comic-list">${rows}</div>${comicCtx.done ? '' : `<div style="text-align:center;margin:16px 0"><button class="btn" id="comicMore">${esc(t('comics.more'))}</button></div>`}`;
+      <span class="comic-meta"><b>${esc(c.title || c.fileName)}</b><small class="muted">${esc(c.fileName)} · ${esc(c.format.toUpperCase())}${c.size ? ' · ' + esc(formatBytes(c.size)) : ''}${p ? ' · ' + esc(t('comics.stoppedAt', { n: p.page + 1 })) : ''}</small></span>
+    </button>`;
+  }).join('');
+  const none = list.length ? '' : `<div class="empty">${esc(t('comics.noMatch'))} <button class="btn" id="comicClear">${esc(t('comics.clearFilters'))}</button></div>`;
+  $('#content').innerHTML = `${bar}<div class="comic-list">${rows}</div>${none}${comicCtx.done ? '' : `<div style="text-align:center;margin:16px 0"><button class="btn" id="comicMore">${esc(t('comics.more'))}</button></div>`}`;
   $$('#content [data-comic-idx]').forEach((el) => el.onclick = () => openComicIssue(Number(el.dataset.comicIdx)));
+  $$('#content .comic-chips [data-fmt]').forEach((el) => el.onclick = () => { comicCtx.filters.format = el.dataset.fmt; renderComicList(); });
+  $('#comicStatus').onchange = (e) => { comicCtx.filters.status = e.target.value; renderComicList(); };
+  $('#comicSort').onchange = (e) => { comicCtx.filters.sort = e.target.value; renderComicList(); };
+  const clear = $('#comicClear');
+  if (clear) clear.onclick = () => { comicCtx.filters.format = ''; comicCtx.filters.status = ''; renderComicList(); };
   const more = $('#comicMore');
   if (more) more.onclick = async () => { more.disabled = true; more.textContent = '…'; await loadComicsPage(false); };
 }

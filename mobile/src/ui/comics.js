@@ -17,6 +17,20 @@ const ICON = {
   fit: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
 };
 
+// Filtros e ordenação da lista (sobre as edições já carregadas; a busca de texto continua no Telegram).
+const FORMATS = ['', 'cbz', 'cbr', 'pdf', 'epub'];
+const SORTS = ['new', 'old', 'name', 'size'];
+function visibleComics(comics, progress, f) {
+  let out = comics.map((c, i) => ({ c, i }));
+  if (f.format) out = out.filter(({ c }) => c.format === f.format);
+  if (f.status === 'new') out = out.filter(({ c }) => !progress[String(c.id)]);
+  else if (f.status === 'started') out = out.filter(({ c }) => !!progress[String(c.id)]);
+  if (f.sort === 'old') out.reverse();
+  else if (f.sort === 'name') out.sort((a, b) => natural(a.c.title || a.c.fileName, b.c.title || b.c.fileName));
+  else if (f.sort === 'size') out.sort((a, b) => (b.c.size || 0) - (a.c.size || 0));
+  return out;
+}
+
 // preferências do leitor de texto (EPUB) e do PDF: guardadas no aparelho
 const PREF_KEY = 'lectern.reader';
 const prefs = (() => { try { return { size: 19, theme: 'dark', font: 'serif', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { size: 19, theme: 'dark', font: 'serif' }; } })();
@@ -142,7 +156,7 @@ export function openComics({ api, course, t, onClose }) {
   document.body.appendChild(root);
   document.body.classList.add('cr-open');
 
-  const ctx = { comics: [], progress: {}, query: '', reader: null };
+  const ctx = { comics: [], progress: {}, query: '', reader: null, filters: { format: '', status: '', sort: 'new' } };
 
   const close = () => {
     stopReader();
@@ -152,7 +166,9 @@ export function openComics({ api, course, t, onClose }) {
   };
 
   function renderList() {
-    const list = ctx.comics.map((c, i) => ({ c, i }));
+    const f = ctx.filters;
+    const list = visibleComics(ctx.comics, ctx.progress, f);
+    const filtersOn = !!(f.format || f.status);
     root.innerHTML = `
       <div class="cr-list-wrap">
         <div class="cr-top">
@@ -161,9 +177,21 @@ export function openComics({ api, course, t, onClose }) {
         </div>
         <div class="cr-list">
           <input id="cr-search" class="m-input" placeholder="${esc(t('m.comics.search'))}" value="${esc(ctx.query)}">
+          <div class="cr-chips">${FORMATS.map((x) => `<button class="cr-chip${f.format === x ? ' on' : ''}" data-fmt="${x}">${x ? x.toUpperCase() : esc(t('m.comics.fAll'))}</button>`).join('')}</div>
+          <div class="cr-selects">
+            <select id="cr-status" class="cr-select" aria-label="${esc(t('m.comics.fStatus'))}">
+              <option value="" ${f.status === '' ? 'selected' : ''}>${esc(t('m.comics.fAll'))}</option>
+              <option value="new" ${f.status === 'new' ? 'selected' : ''}>${esc(t('m.comics.stNew'))}</option>
+              <option value="started" ${f.status === 'started' ? 'selected' : ''}>${esc(t('m.comics.stStarted'))}</option>
+            </select>
+            <select id="cr-sort" class="cr-select" aria-label="${esc(t('m.comics.fSort'))}">
+              ${SORTS.map((s) => `<option value="${s}" ${f.sort === s ? 'selected' : ''}>${esc(t('m.comics.sort.' + s))}</option>`).join('')}
+            </select>
+          </div>
           ${ctx.loading ? `<div class="cr-empty"><span class="m-spinner"></span><div>${esc(t('m.comics.loadingList'))}</div></div>` : ''}
           ${ctx.error ? `<div class="cr-empty">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(ctx.error)}</span><br><button class="m-chip" id="cr-retry">${esc(t('m.player.retry'))}</button></div>` : ''}
-          ${!ctx.loading && !ctx.error && !list.length ? `<div class="cr-empty">${esc(t('m.comics.empty'))}</div>` : ''}
+          ${!ctx.loading && !ctx.error && !ctx.comics.length ? `<div class="cr-empty">${esc(t('m.comics.empty'))}</div>` : ''}
+          ${!ctx.loading && !ctx.error && ctx.comics.length && !list.length ? `<div class="cr-empty">${esc(t('m.comics.noMatch'))}${filtersOn ? `<button class="m-chip" id="cr-clear">${esc(t('m.comics.clearFilters'))}</button>` : ''}</div>` : ''}
           ${list.map(({ c, i }) => {
             const p = ctx.progress[String(c.id)];
             return `<button class="cr-row" data-idx="${i}">
@@ -180,6 +208,10 @@ export function openComics({ api, course, t, onClose }) {
     // a busca vai para o Telegram (rápida mesmo em canais com dezenas de milhares de edições)
     root.querySelector('#cr-search').oninput = (e) => { ctx.query = e.target.value; clearTimeout(ctx.searchT); ctx.searchT = setTimeout(() => { loadList(true); }, 450); };
     root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
+    root.querySelectorAll('.cr-chip').forEach((el) => { el.onclick = () => { ctx.filters.format = el.dataset.fmt; renderList(); }; });
+    root.querySelector('#cr-status').onchange = (e) => { ctx.filters.status = e.target.value; renderList(); };
+    root.querySelector('#cr-sort').onchange = (e) => { ctx.filters.sort = e.target.value; renderList(); };
+    root.querySelector('#cr-clear')?.addEventListener('click', () => { ctx.filters.format = ''; ctx.filters.status = ''; renderList(); });
     root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
   }
 
