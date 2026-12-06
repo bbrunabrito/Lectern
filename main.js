@@ -96,6 +96,12 @@ async function boot() {
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
   h('getComics', (courseId) => (isDriveId(courseId) ? drive.getComics(String(courseId)) : tg.getComics(String(courseId))));
+  h('getComicsPage', async (courseId, opts = {}) => {
+    if (!isDriveId(courseId)) return tg.getComicsPage(String(courseId), opts);
+    const q = String(opts.search || '').toLowerCase(), lim = opts.limit || 60, from = Number(opts.offsetId) || 0;
+    const all = (await drive.getComics(String(courseId))).filter((c) => !q || (c.title + ' ' + c.fileName).toLowerCase().includes(q));
+    return { items: all.slice(from, from + lim), nextOffset: from + lim, done: from + lim >= all.length };
+  });
   h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
   h('setComicPage', (courseId, itemId, page) => {
     const all = (store.data.comics ||= {});

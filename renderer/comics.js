@@ -19,25 +19,56 @@ function bytesToDataUrl(u8, mime) {
 
 const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
 
-// Abre a lista de edições de um canal de quadrinhos.
+// Abre a lista de edições de um canal de quadrinhos (em páginas; canais grandes têm dezenas de milhares).
 async function openComics(course) {
-  comicCtx = { course, comics: null, page: null, progress: {} };
+  comicCtx = { course, comics: [], page: null, progress: {}, search: '', next: 0, done: false, loading: false, seq: 0 };
+  state.view = { type: 'comics' }; // o filtro de cursos do app.js não deve mexer nesta tela
+  state.query = '';
   renderChromeComics();
+  $('#search').value = '';
+  $('#search').placeholder = t('comics.search');
   $('#content').innerHTML = `<div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
+  try { comicCtx.progress = (await api.getComicProgress(course.id)) || {}; } catch {}
+  await loadComicsPage(true);
+}
+
+async function loadComicsPage(reset) {
+  const c = comicCtx;
+  if (c.loading && !reset) return;
+  const seq = ++c.seq;
+  c.loading = true;
+  if (reset) { c.comics = []; c.next = 0; c.done = false; }
   try {
-    comicCtx.progress = (await api.getComicProgress(course.id)) || {};
-    comicCtx.comics = await api.getComics(course.id);
+    const r = await api.getComicsPage(c.course.id, { limit: 60, offsetId: c.next, search: c.search });
+    if (seq !== c.seq || comicCtx !== c) return; // outra busca começou ou saiu da tela
+    c.comics = c.comics.concat(r.items);
+    c.next = r.nextOffset; c.done = r.done;
   } catch (e) {
+    if (comicCtx !== c) return;
+    c.loading = false;
     $('#content').innerHTML = `<div class="empty">${esc(t('comics.err'))}<br><span class="tiny">${esc(e.message)}</span></div>`;
     return;
   }
-  renderComicList();
+  c.loading = false;
+  if (!c.page) renderComicList();
 }
+
+// busca no servidor (o filtro local só vê o que já foi carregado)
+let comicSearchTimer = null;
+$('#search').addEventListener('input', (e) => {
+  if (!comicCtx || comicCtx.page || !state.view || state.view.type !== 'comics') return;
+  clearTimeout(comicSearchTimer);
+  comicSearchTimer = setTimeout(() => {
+    if (!comicCtx) return;
+    comicCtx.search = e.target.value.trim();
+    $('#content').innerHTML = `<div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
+    loadComicsPage(true);
+  }, 450);
+});
 
 function renderChromeComics() {
   $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === 'courses'));
   $('#pageTitle').textContent = comicCtx ? courseTitle(comicCtx.course) : '';
-  $('#search').placeholder = t('top.searchCourse');
   $('.body').classList.toggle('no-rail', true);
   $('#rail').innerHTML = '';
 }
@@ -50,8 +81,10 @@ function renderComicList() {
       <span class="comic-no">${i + 1}</span>
       <span class="comic-meta"><b>${esc(c.title || c.fileName)}</b><small class="muted">${esc(c.fileName)} · ${esc(c.format.toUpperCase())}${c.size ? ' · ' + esc(formatBytes(c.size)) : ''}</small></span>
     </button>`).join('');
-  $('#content').innerHTML = `<div class="comic-list">${rows}</div>`;
+  $('#content').innerHTML = `<div class="comic-list">${rows}</div>${comicCtx.done ? '' : `<div style="text-align:center;margin:16px 0"><button class="btn" id="comicMore">${esc(t('comics.more'))}</button></div>`}`;
   $$('#content [data-comic-idx]').forEach((el) => el.onclick = () => openComicIssue(Number(el.dataset.comicIdx)));
+  const more = $('#comicMore');
+  if (more) more.onclick = async () => { more.disabled = true; more.textContent = '…'; await loadComicsPage(false); };
 }
 
 // Baixa e abre uma edição no leitor.
@@ -60,7 +93,7 @@ async function openComicIssue(idx) {
   const saved = comicCtx.progress[String(c.id)];
   comicCtx.page = { idx, cur: saved ? saved.page : 0, pages: [] };
   $('#content').innerHTML = `<div class="crumb"><a data-back-comics>${esc(courseTitle(comicCtx.course))}</a>${I.chevR}<span>${esc(c.title || c.fileName)}</span></div><div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
-  $('[data-back-comics]').onclick = () => renderComicList();
+  $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
   if (!['cbz', 'cbr', 'pdf'].includes(c.format)) {
     $('#content').innerHTML = `<div class="empty">${esc(t('comics.unsupported'))}</div>`;
     return;
@@ -130,7 +163,7 @@ async function renderComicPage() {
       </div>
       <div class="comic-page">${p.pdf ? '<canvas id="cImg"></canvas>' : '<img id="cImg" alt="">'}</div>
     </div>`;
-  $('[data-back-comics]').onclick = () => renderComicList();
+  $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
   $('#cPrev').onclick = () => comicGo(-1);
   $('#cNext').onclick = () => comicGo(1);
   if (p.pdf) {
