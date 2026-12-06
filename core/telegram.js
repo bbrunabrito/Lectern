@@ -403,7 +403,7 @@ class TelegramService extends Emitter {
   }
 
   // ---------- aulas = vídeos do canal
-  async getLessons(courseId, { refresh = false } = {}) {
+  async getLessons(courseId, { refresh = false, onPartial = null } = {}) {
     this.busy();
     const { Api } = require('telegram');
     const cache = this.store.data.lessons[courseId];
@@ -413,32 +413,67 @@ class TelegramService extends Emitter {
     const minId = useCache ? cache.maxId : 0;
     let maxId = useCache ? cache.maxId : 0;
     const fresh = [];
+    const asc = !useCache || !!(cache && cache.partial); // do começo ao fim: pode salvar pontos no caminho
+    let chunk = []; // vídeos lidos desde o último ponto salvo
+    const isLib = this._isLibrary(courseId);
+    if (useCache && onPartial && items.length) { const sec1 = this._sections(courseId); try { onPartial(items.map((l) => { const s2 = sec1[lessonTag(l.caption)]; return s2 ? { ...l, section: s2.section, sub: s2.sub } : l; })); } catch {} }
     const iter = this.client.iterMessages(peer, {
       filter: new Api.InputMessagesFilterVideo(),
       limit: 50000,
       minId,
+      reverse: asc, // 1ª leitura: do começo ao fim, para ir mostrando a lista; com cache só buscamos as novas
     });
+    // Ponto salvo: a indexação não se perde se o app fechar no meio; da próxima vez continua de onde parou.
+    const checkpoint = async (final) => {
+      if (!chunk.length) return;
+      const seen0 = new Set(items.map((l) => l.id));
+      for (const l of chunk) if (!seen0.has(l.id)) items.push(l);
+      chunk = [];
+      if (!final) {
+        items.sort((a, b) => a.id - b.id);
+        this.store.data.lessons[courseId] = { maxId, items: items.slice(), syncedAt: Date.now(), partial: true, postsMax: (cache && cache.postsMax) || 0 };
+        this.store.save();
+      }
+    };
+    let lastEmit = Date.now();
     for await (const m of iter) {
       const l = messageToLesson(m, courseId);
       if (!l) continue;
       fresh.push(l);
+      chunk.push(l);
       this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
-      if (m.id > maxId) maxId = m.id;
-    }
-    if (this._isLibrary(courseId) && fresh.length) {
-      // Posts de texto (título/sinopse) entre as mensagens novas, para descrever cada vídeo.
-      const posts = [];
-      const lo = Math.min(...fresh.map((l) => l.id));
-      for await (const m of this.client.iterMessages(peer, { limit: 50000, minId: Math.max(0, lo - 5) })) {
-        if (m && m.message && !(m.media && m.media.document) && isMoviePost(m.message)) posts.push({ id: m.id, text: m.message });
+      if (!useCache ? m.id > maxId : m.id > maxId) maxId = m.id;
+      if (asc && chunk.length >= 1500) await checkpoint(false);
+      if (onPartial && Date.now() - lastEmit > 700) {
+        lastEmit = Date.now();
+        const sec0 = this._sections(courseId);
+        const part = items.concat(chunk).map((x, i) => { const s2 = sec0[lessonTag(x.caption)]; const y = x.title ? x : { ...x, title: this.t('tg.lessonN', { n: i + 1 }) }; return s2 ? { ...y, section: s2.section, sub: s2.sub } : y; });
+        try { onPartial(part); } catch {}
       }
-      this._applyMoviePosts(courseId, fresh, posts);
     }
-    const seen = new Set(items.map((l) => l.id));
-    for (const l of fresh) if (!seen.has(l.id)) items.push(l);
+    await checkpoint(true);
+    if (isLib && fresh.length) { items.sort((x, y) => x.id - y.id); this.store.data.lessons[courseId] = { maxId, items: items.slice(), syncedAt: Date.now(), partial: true, postsMax: (cache && cache.postsMax) || 0 }; this.store.save(); } // lista completa já fica salva
+    // Títulos/sinopses vêm dos posts de texto do canal: lidos depois da lista, em partes e com ponto salvo (postsMax).
+    let postsMax = (cache && cache.postsMax) || 0;
+    if (isLib) {
+      const todo = items.filter((l) => l.id > postsMax).sort((a, b) => a.id - b.id);
+      for (let i = 0; i < todo.length; i += 1500) {
+        const part = todo.slice(i, i + 1500);
+        const posts = [];
+        const lo = part[0].id, hi = part[part.length - 1].id;
+        for await (const m of this.client.iterMessages(peer, { limit: 8000, minId: Math.max(0, lo - 5), maxId: hi + 1 })) {
+          if (m && m.message && !(m.media && m.media.document) && isMoviePost(m.message)) posts.push({ id: m.id, text: m.message });
+        }
+        this._applyMoviePosts(courseId, part, posts);
+        postsMax = hi;
+        this.store.data.lessons[courseId] = { maxId, items: items.slice().sort((a, b) => a.id - b.id), syncedAt: Date.now(), partial: i + 1500 < todo.length || undefined, postsMax };
+        this.store.save();
+        if (onPartial) { try { onPartial(items.slice().sort((a, b) => a.id - b.id).map((x) => (x.title ? x : { ...x, title: x.fileName || x.caption || '' }))); } catch {} }
+      }
+    }
     items.sort((a, b) => a.id - b.id);
     items.forEach((l, i) => { if (!l.title) l.title = this.t('tg.lessonN', { n: i + 1 }); });
-    this.store.data.lessons[courseId] = { maxId, items, syncedAt: Date.now() };
+    this.store.data.lessons[courseId] = { maxId, items, syncedAt: Date.now(), postsMax };
     this.store.data.counts[courseId] = { n: items.length, at: Date.now() };
     this.store.save();
     if (refresh) { try { await this._checkIndex(courseId); } catch {} }

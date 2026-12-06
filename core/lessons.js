@@ -50,6 +50,7 @@ function messageToLesson(m, courseId) {
     caption: m.message || '',
     fileName,
     duration: v ? Math.round(Number(v.duration) || 0) : 0,
+    h: v ? Number(v.h) || 0 : 0,
     size: Number(doc.size) || 0,
     mime,
     hasThumb: !!(doc.thumbs && doc.thumbs.length),

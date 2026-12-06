@@ -28,6 +28,16 @@ export function createMobileApi() {
       if (sync.signedIn) sync.sync().catch(() => {}); // sobe para a conta: o próximo aparelho não precisa digitar
       return true;
     },
+    hasTmdb: async () => !!store.getSecret('tmdb'),
+    setTmdbKey: async (k) => { const v = String(k || '').trim(); if (v) store.setSecret('tmdb', v); else store.delSecret('tmdb'); return !!v; },
+    tmdb: async (path) => {
+      const k = store.getSecret('tmdb');
+      if (!k) throw new Error('401');
+      const long = k.length > 60; // token v4 (Bearer) ou chave v3 (api_key)
+      const r = await fetch('https://api.themoviedb.org/3' + path + (long ? '' : (path.includes('?') ? '&' : '?') + 'api_key=' + encodeURIComponent(k)), long ? { headers: { Authorization: 'Bearer ' + k } } : {});
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    },
     init: () => tg.init(),
     login: () => tg.login(),
     submit: async (kind, value) => tg.submit(kind, value),
@@ -51,7 +61,7 @@ export function createMobileApi() {
     },
     setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
     setKind: async (courseId, kind) => tg.setKind(courseId, kind),
-    getLessons: (courseId, refresh) => tg.getLessons(courseId, !!refresh),
+    getLessons: (courseId, refresh, onPartial) => tg.getLessons(courseId, { refresh: !!refresh, onPartial }),
     getMaterials: (courseId) => tg.getMaterials(courseId),
     prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
     getProgress: async () => store.getProgress(),

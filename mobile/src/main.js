@@ -6,6 +6,7 @@ import { attachCellularGuard } from './adapters/network.js';
 async function boot() {
   const { tg, store } = createMobileApi();
   attachCellularGuard(store);
+  await store.ready;
 
   if ('serviceWorker' in navigator) {
     try {

@@ -580,3 +580,11 @@ body.cr-open { overflow: hidden; }
 .cr-seg b { min-width: 28px; text-align: center; font-size: 14px; }
 .cr-reader.invert .cr-img { filter: invert(1) hue-rotate(180deg); }
 .cr-reader.is-zoom .cr-page { justify-content: flex-start; align-items: flex-start; }
+
+.m-filters { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+.m-filters .m-input { padding: 10px 12px; font-size: 14px; }
+@media (min-width: 700px) { .m-filters { grid-template-columns: repeat(4, 1fr); } }
+
+.m-lesson-thumb { overflow: hidden; }
+.m-lesson-thumb .m-poster { width: 100%; height: 100%; object-fit: cover; display: block; }
+.m-lesson-syn { font-size: 12px; color: var(--muted, #8b8fa3); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

@@ -3,6 +3,19 @@ import { createDefaultData } from '../../../core/storage.js';
 const DATA_KEY = 'lectern_data_v1';
 const SECRET_PREFIX = 'lectern_sec_v1_';
 
+// A lista de vídeos de cada canal (milhares de itens) não cabe no localStorage (~5 MB): fica no IndexedDB.
+const IDB = { name: 'lectern', store: 'kv', key: 'lessons' };
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(IDB.name, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(IDB.store);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbGet() { const db = await idb(); return new Promise((res) => { const q = db.transaction(IDB.store).objectStore(IDB.store).get(IDB.key); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); }
+async function idbSet(v) { const db = await idb(); return new Promise((res) => { const t = db.transaction(IDB.store, 'readwrite'); t.objectStore(IDB.store).put(v, IDB.key); t.oncomplete = () => res(true); t.onerror = () => res(false); }); }
+
 export class MobileStorage {
   constructor() {
     let parsed = {};
@@ -12,6 +25,9 @@ export class MobileStorage {
     } catch {}
     this.data = createDefaultData(parsed);
     this.onSave = null;
+    this._lessonsT = null;
+    // carrega as listas salvas (o app espera por isto antes de abrir)
+    this.ready = idbGet().then((v) => { if (v && typeof v === 'object') this.data.lessons = { ...(this.data.lessons || {}), ...v }; }).catch(() => {});
   }
 
   save() {
@@ -21,8 +37,12 @@ export class MobileStorage {
 
   flush() {
     try {
-      localStorage.setItem(DATA_KEY, JSON.stringify(this.data));
+      const { lessons, ...rest } = this.data;
+      localStorage.setItem(DATA_KEY, JSON.stringify(rest));
     } catch {}
+    if (!this._lessonsT) {
+      this._lessonsT = setTimeout(() => { this._lessonsT = null; idbSet(this.data.lessons || {}).catch(() => {}); }, 800);
+    }
   }
 
   get(key) {
