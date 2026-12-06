@@ -105,6 +105,7 @@ async function boot() {
 
   if (!st.hasCredentials) {
     state.loginStep = 0;
+    if (!localStorage.getItem('lectern-onboarded')) { state.onboard = 0; renderOnboard(); return; }
     renderLogin();
     return;
   }
@@ -155,6 +156,34 @@ api.onEvent(async (ev) => {
   }
 });
 
+// Boas-vindas para quem abre o app pela primeira vez: 3 telas curtas antes do login.
+function renderOnboard() {
+  const n = state.onboard;
+  const last = n === 2;
+  const body = n === 0 ? `<p class="m-login-sub">${t('m.ob.1.d')}</p>`
+    : n === 1 ? `<p class="m-login-sub">${t('m.ob.2.d')}</p>`
+    : `<p class="m-login-sub">${t('m.ob.3.d')}</p>
+       <ol class="m-ob-steps"><li>${t('m.ob.3.s1')}</li><li>${t('m.ob.3.s2')}</li><li>${t('m.ob.3.s3')}</li></ol>
+       <a class="m-btn secondary" href="https://my.telegram.org" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">${t('m.ob.3.open')}</a>
+       <p class="m-muted">${t('m.ob.3.note')}</p>`;
+  root.innerHTML = `
+    <div class="m-app no-tabs m-page m-login">
+      <div class="m-login-brand"><div class="m-login-mark">${icons.play(30)}</div><div class="m-login-name">Lectern</div></div>
+      <div class="m-steps">${[0, 1, 2].map((i) => `<div class="m-step ${n >= i ? 'active' : ''}"></div>`).join('')}</div>
+      <div class="m-login-card">
+        <h1 class="m-login-title">${t('m.ob.' + (n + 1) + '.t')}</h1>
+        <div class="m-stack">${body}
+          <button id="ob-next" class="m-btn">${t(last ? 'm.ob.start' : 'm.ob.next')}</button>
+          ${n > 0 ? `<button id="ob-back" class="m-link" style="align-self:center">${t('m.ob.back')}</button>` : `<button id="ob-skip" class="m-link" style="align-self:center">${t('m.ob.skip')}</button>`}
+        </div>
+      </div>
+    </div>`;
+  const done = () => { localStorage.setItem('lectern-onboarded', '1'); state.onboard = null; if (!state._fromGuide) state.loginStep = 0; state._fromGuide = false; renderLogin(); };
+  document.getElementById('ob-next').onclick = () => { if (last) done(); else { state.onboard++; renderOnboard(); } };
+  document.getElementById('ob-back')?.addEventListener('click', () => { state.onboard--; renderOnboard(); });
+  document.getElementById('ob-skip')?.addEventListener('click', done);
+}
+
 function renderLogin() {
   const step = state.loginStep;
   const title = step === 0 ? t('m.login.accTitle') : step === 1 ? t('m.login.apiTitle') : state.loginKind === 'phone' ? t('m.login.phoneTitle') : state.loginKind === 'code' ? t('m.login.codeTitle') : t('m.login.pwTitle');
@@ -181,6 +210,7 @@ function renderLogin() {
             <input id="l-api-id" class="m-input" inputmode="numeric" placeholder="API ID (ex: 12345678)">
             <input id="l-api-hash" class="m-input" placeholder="API Hash">
             <p class="m-muted">${t('m.login.apiHelp')}</p>
+            <button id="l-guide" class="m-link" style="align-self:flex-start">${t('m.ob.guide')}</button>
           ` : state.loginKind === 'phone' ? `
             <input id="l-val" class="m-input" type="tel" autocomplete="tel" placeholder="${t('m.login.phonePh')}">
           ` : state.loginKind === 'code' ? `
@@ -232,6 +262,7 @@ function renderLogin() {
     }
   };
 
+  document.getElementById('l-guide')?.addEventListener('click', () => { state._fromGuide = true; state.onboard = 2; renderOnboard(); });
   document.getElementById('l-skip')?.addEventListener('click', () => { state.loginStep = 1; state.loginErr = ''; renderLogin(); });
   document.getElementById('l-create')?.addEventListener('click', () => accountAuth(true));
   document.getElementById('l-btn').onclick = async () => {
@@ -408,7 +439,7 @@ function renderHome() {
 
       ${(() => {
         const kinds = kindsPresent();
-        if (!kinds.length) return `<p class="m-muted">${t('m.home.empty')}</p>`;
+        if (!kinds.length) return `<div class="m-empty-guide"><h3>${t('m.home.emptyTitle')}</h3><ol><li>${t('m.home.empty1')}</li><li>${t('m.home.empty2')}</li><li>${t('m.home.empty3')}</li></ol></div>`;
         return kinds.map((k) => {
           const items = courses.filter((c) => kindOf(c) === k);
           return `
