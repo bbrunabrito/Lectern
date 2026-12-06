@@ -84,7 +84,9 @@ class SyncService {
   }
 
   _saveSession(j, email) {
-    this.store.setSecret('syncRefresh', j.refreshToken);
+    // a resposta do login traz refreshToken; a da renovação traz refresh_token (sem isso o token era apagado e a conta "caía" após 1 h)
+    const rt = j.refreshToken || j.refresh_token;
+    if (rt) this.store.setSecret('syncRefresh', rt);
     this.store.setSecret('syncUid', j.localId || j.user_id);
     this._idToken = j.idToken || j.id_token;
     this._expires = Date.now() + (Number(j.expiresIn || j.expires_in) - 60) * 1000;
