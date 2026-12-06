@@ -725,9 +725,10 @@ function renderPlayer() {
           <button class="m-icon-btn" id="p-fwd">${icons.fwd10()}</button>
         </div>
         <div>
-          <input id="p-seek" class="m-seek" type="range" min="0" max="100" value="0">
+          <input id="p-seek" class="m-seek" type="range" min="0" max="100" step="0.01" value="0" style="--played:0%;--buf:0%">
           <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-soft)">
             <span id="p-time">0:00 / 0:00</span>
+            <span id="p-buf-info"></span>
             ${next ? `<button class="m-link" id="p-next" style="padding:0;min-height:auto">${t('m.player.next', { title: esc(next.title) })}</button>` : ''}
           </div>
         </div>
@@ -782,11 +783,35 @@ function renderPlayer() {
   };
   const timer = setInterval(saveProg, 5000);
 
+  // Barra com 3 faixas: já assistido, já carregado (buffer) e o resto.
+  const bufInfo = document.getElementById('p-buf-info');
+  const paintSeek = () => {
+    const d = video.duration;
+    if (!d || !isFinite(d)) return;
+    const cur = video.currentTime;
+    let end = cur;
+    for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= cur + 0.5 && video.buffered.end(i) >= end) end = video.buffered.end(i);
+    seek.style.setProperty('--played', (cur / d) * 100 + '%');
+    seek.style.setProperty('--buf', (end / d) * 100 + '%');
+    bufInfo.textContent = end - cur > 1 ? `${t('m.player.buffered')} ${fmtTime(end)}` : '';
+  };
+  video.addEventListener('progress', paintSeek);
   video.ontimeupdate = () => {
     if (!video.duration) return;
-    seek.value = (video.currentTime / video.duration) * 100;
+    if (!seeking) seek.value = (video.currentTime / video.duration) * 100;
     timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
+    paintSeek();
   };
+  let seeking = false;
+  seek.addEventListener('pointerdown', () => { seeking = true; });
+  seek.addEventListener('pointerup', () => { seeking = false; });
+  // Controles somem sozinhos 3 s depois de começar (e ao tocar fora dos botões); tocar no vídeo os traz de volta.
+  let hideT = null;
+  const showUi = () => { ui.classList.remove('hidden'); clearTimeout(hideT); if (!video.paused) hideT = setTimeout(() => ui.classList.add('hidden'), 3000); };
+  video.addEventListener('playing', () => { clearTimeout(hideT); hideT = setTimeout(() => ui.classList.add('hidden'), 3000); });
+  video.addEventListener('pause', () => { clearTimeout(hideT); ui.classList.remove('hidden'); });
+  ui.addEventListener('click', (e) => { if (e.target === ui) ui.classList.add('hidden'); else showUi(); });
+  ui.addEventListener('input', showUi);
   video.onended = () => {
     saveProg();
     if (next && state.settings.autoNext !== false) {
@@ -795,7 +820,7 @@ function renderPlayer() {
       renderPlayer();
     }
   };
-  video.onclick = () => ui.classList.toggle('hidden');
+  video.onclick = () => { if (ui.classList.contains('hidden')) showUi(); else ui.classList.add('hidden'); };
 
   playBtn.onclick = (e) => {
     e.stopPropagation();
