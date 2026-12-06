@@ -37,6 +37,8 @@ const state = {
   kindFilter: 'all',
   me: null,
   coursesFilter: 'all',
+  favs: {},
+  lessonFav: false,
   coursesQuery: '',
   libQuery: '',
   readingQuery: '',
@@ -77,6 +79,7 @@ async function loadData() {
   const [st, prog] = await Promise.all([api.state(), api.getProgress()]);
   state.base = st.base || '/sw-video';
   state.hasTmdb = api.hasTmdb ? await api.hasTmdb() : false;
+  state.favs = api.getFavorites ? await api.getFavorites() : {};
   state._visible = state._visible || [];
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
@@ -319,12 +322,31 @@ function settingRow(title, hint, control) {
 function kindOf(c) { return KINDS.includes(c.kind) ? c.kind : 'course'; }
 function kindsPresent() { const have = new Set(shownCourses().map(kindOf)); return KINDS.filter((k) => have.has(k)); }
 function videoKindsPresent() { return kindsPresent().filter((k) => k !== 'comic'); }
+// ---- Favoritos: um coração em tudo (canais, aulas/filmes, quadrinhos); sincroniza com a conta ----
+const isFav = (key) => !!state.favs[key];
+const favBtn = (key) => `<span class="m-fav${isFav(key) ? ' on' : ''}" role="button" tabindex="0" data-fav="${esc(key)}" aria-label="${esc(t('m.fav.toggle'))}" aria-pressed="${isFav(key)}">${FAV_ICON}</span>`;
+const FAV_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 5 6.3 5c2 0 3.4 1 4.2 2.3h3C14.3 6 15.7 5 17.7 5 21 5 23.1 8.3 21.6 11.7 19.5 16.4 12 21 12 21z"/></svg>';
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-fav]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const key = b.dataset.fav;
+  const on = !state.favs[key];
+  if (on) state.favs[key] = 1; else delete state.favs[key];
+  api.setFavorite(key, on);
+  document.querySelectorAll(`[data-fav="${CSS.escape(key)}"]`).forEach((x) => { x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+  window.dispatchEvent(new CustomEvent('lectern:fav', { detail: { key, on } }));
+  // se a tela está filtrada por favoritos, o item que perdeu o coração sai da lista
+  if (!on && ((state.activeCourse && state.lessonFav) || (!state.activeCourse && state.coursesFilter === 'favs' && state.tab === 'courses'))) render();
+}, true);
+
 function cardHtml(c, cls) {
   const pct = coursePct(c.id);
   return `
     <div class="m-car-item" data-open-course="${esc(c.id)}">
       <div class="m-car-cover">
         ${coverInner(c)}
+        ${favBtn('c:' + c.id)}
         ${pct > 0 ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}
       </div>
       <div class="m-car-name">${esc(c.title)}</div>
@@ -392,6 +414,7 @@ function renderCourses() {
     const pct = coursePct(c.id);
     if (state.coursesFilter === 'inProgress') return pct > 0 && pct < 100;
     if (state.coursesFilter === 'done') return pct >= 100;
+    if (state.coursesFilter === 'favs') return isFav('c:' + c.id);
     return true;
   });
 
@@ -405,7 +428,7 @@ function renderCourses() {
         `).join('')}
       </div>
       <div class="m-seg" role="group">
-        ${['all', 'inProgress', 'done'].map((f) => `
+        ${['all', 'inProgress', 'done', 'favs'].map((f) => `
           <button class="${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>
         `).join('')}
       </div>
@@ -416,6 +439,7 @@ function renderCourses() {
             <div class="m-card" data-open-course="${esc(c.id)}">
               <div class="m-card-cover">
                 ${coverInner(c)}
+                ${favBtn('c:' + c.id)}
                 <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
               </div>
               <div class="m-card-body">
@@ -449,7 +473,7 @@ function renderReading() {
       <div class="m-grid">
         ${list.map((c) => `
           <div class="m-card" data-open-course="${esc(c.id)}">
-            <div class="m-card-cover">${coverInner(c)}</div>
+            <div class="m-card-cover">${coverInner(c)}${favBtn('c:' + c.id)}</div>
             <div class="m-card-body">
               <div class="m-card-title">${esc(c.title)}</div>
               <div class="m-card-meta">${t('m.kind.comic')}</div>
@@ -603,6 +627,7 @@ function renderCourseDetail() {
   const q = norm(state.lessonsQuery).trim();
   let visible = state.activeSection ? state.lessons.filter((l) => l.section === state.activeSection) : state.lessons;
   if (q) visible = visible.filter((l) => norm(l.title).includes(q));
+  if (state.lessonFav) visible = visible.filter((l) => isFav('l:' + c.id + ':' + l.id));
   const f = state.lessonFilter;
   const years = isFilm ? [...new Set(state.lessons.map((l) => lessonInfo(l).year).filter(Boolean))].sort((a, b) => b - a) : [];
   if (isFilm) {
@@ -633,6 +658,7 @@ function renderCourseDetail() {
         <h1 class="m-detail-title">${esc(c.title)}</h1>
         <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct })}`}</p>
         <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}" style="margin-top:10px">
+        <div class="m-chips" style="margin-top:8px"><button class="m-chip ${state.lessonFav ? 'active' : ''}" id="l-favs">♥ ${t('m.fav.only')}</button></div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -673,6 +699,7 @@ function renderCourseDetail() {
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
                   </div>
                 </div>
+                ${favBtn('l:' + c.id + ':' + l.id)}
               </div>
             `;
           }).join('')}
@@ -919,7 +946,7 @@ function bindMainEvents() {
       if (c.kind === 'comic') { openComics({ api, course: c, t, onClose: render }); return; }
       state.activeCourse = c;
       state.activeSection = null;
-      state.lessonsQuery = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
+      state.lessonsQuery = ''; state.lessonFav = false; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
       state.lessons = state.cachedLessons?.[c.id] || [];
       state.materials = [];
       state.loadingLessons = true;
@@ -1087,6 +1114,7 @@ function bindCourseDetail() {
       state._tmT = setTimeout(() => { state._tmT = null; if (state.activeCourse && document.getElementById('l-search')) { const y = window.scrollY; render(); window.scrollTo(0, y); } }, 1200);
     });
   }
+  document.getElementById('l-favs')?.addEventListener('click', () => { state.lessonFav = !state.lessonFav; state.lessonsShown = 200; render(); });
   const ls = document.getElementById('l-search');
   if (ls) {
     if (state._lsFocus) { ls.focus(); try { ls.setSelectionRange(ls.value.length, ls.value.length); } catch {} }

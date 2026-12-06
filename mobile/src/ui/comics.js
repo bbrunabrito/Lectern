@@ -10,6 +10,10 @@ const fmtBytes = (n) => (!n ? '' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const ICON = {
+  search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
+  x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  chev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  heart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 5 6.3 5c2 0 3.4 1 4.2 2.3h3C14.3 6 15.7 5 17.7 5 21 5 23.1 8.3 21.6 11.7 19.5 16.4 12 21 12 21z"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
   aa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19L8 6l5 13M5 15h6M15 19l3.5-9 3.5 9M16.5 16h4"/></svg>',
   zoom: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>',
@@ -20,9 +24,10 @@ const ICON = {
 // Filtros e ordenação da lista (sobre as edições já carregadas; a busca de texto continua no Telegram).
 const FORMATS = ['', 'cbz', 'cbr', 'pdf', 'epub'];
 const SORTS = ['new', 'old', 'name', 'size'];
-function visibleComics(comics, progress, f) {
+function visibleComics(comics, progress, f, favs, cid) {
   let out = comics.map((c, i) => ({ c, i }));
   if (f.format) out = out.filter(({ c }) => c.format === f.format);
+  if (f.fav) out = out.filter(({ c }) => favs && favs['m:' + cid + ':' + c.id]);
   if (f.status === 'new') out = out.filter(({ c }) => !progress[String(c.id)]);
   else if (f.status === 'started') out = out.filter(({ c }) => !!progress[String(c.id)]);
   if (f.sort === 'old') out.reverse();
@@ -156,63 +161,95 @@ export function openComics({ api, course, t, onClose }) {
   document.body.appendChild(root);
   document.body.classList.add('cr-open');
 
-  const ctx = { comics: [], progress: {}, query: '', reader: null, filters: { format: '', status: '', sort: 'new' } };
+  const ctx = { comics: [], progress: {}, query: '', reader: null, favs: {}, filters: { format: '', status: '', sort: 'new', fav: false } };
+  if (api.getFavorites) api.getFavorites().then((f) => { ctx.favs = f || {}; if (root.querySelector('#cr-items')) paintItems(); });
+  const onFav = (e) => { const { key, on } = e.detail; if (on) ctx.favs[key] = 1; else delete ctx.favs[key]; if (ctx.filters.fav && !on && root.querySelector('#cr-items')) paintItems(); };
+  window.addEventListener('lectern:fav', onFav);
 
   const close = () => {
+    window.removeEventListener('lectern:fav', onFav);
     stopReader();
     root.remove();
     document.body.classList.remove('cr-open');
     onClose && onClose();
   };
 
-  function renderList() {
+  // Título legível: nome do arquivo sem extensão, "_" e "." viram espaço
+  const nice = (c) => String(c.title || c.fileName || '').replace(/\.(cbz|cbr|pdf|epub)$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // Parte que muda quando se busca/filtra/carrega mais; o cabeçalho (busca, filtros) fica parado, sem piscar nem perder o teclado.
+  function paintItems() {
     const f = ctx.filters;
-    const list = visibleComics(ctx.comics, ctx.progress, f);
-    const filtersOn = !!(f.format || f.status);
+    const list = visibleComics(ctx.comics, ctx.progress, f, ctx.favs, course.id);
+    const filtersOn = !!(f.format || f.status || f.fav);
+    const chips = root.querySelector('#cr-chips');
+    chips.innerHTML = `<button class="cr-chip fav${f.fav ? ' on' : ''}" id="cr-favchip">♥ ${esc(t('m.fav.only'))}</button>` + FORMATS.map((x) => `<button class="cr-chip${f.format === x ? ' on' : ''}" data-fmt="${x}">${x ? x.toUpperCase() : esc(t('m.comics.fAll'))}</button>`).join('');
+    chips.querySelectorAll('.cr-chip[data-fmt]').forEach((el) => { el.onclick = () => { ctx.filters.format = el.dataset.fmt; paintItems(); }; });
+    chips.querySelector('#cr-favchip').onclick = () => { ctx.filters.fav = !ctx.filters.fav; paintItems(); };
+    const cnt = root.querySelector('#cr-count');
+    cnt.textContent = ctx.loading || ctx.error ? '' : `${list.length}${ctx.done ? '' : '+'}`;
+    root.querySelector('#cr-clearq').hidden = !ctx.query;
+    root.querySelector('#cr-items').innerHTML = `
+      ${ctx.loading ? `<div class="cr-skel">${'<div class="cr-skel-row"></div>'.repeat(6)}</div>` : ''}
+      ${ctx.error ? `<div class="cr-empty">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(ctx.error)}</span><br><button class="m-chip" id="cr-retry">${esc(t('m.player.retry'))}</button></div>` : ''}
+      ${!ctx.loading && !ctx.error && !ctx.comics.length ? `<div class="cr-empty">${esc(t('m.comics.empty'))}</div>` : ''}
+      ${!ctx.loading && !ctx.error && ctx.comics.length && !list.length ? `<div class="cr-empty">${esc(t('m.comics.noMatch'))}${filtersOn ? `<button class="m-chip" id="cr-clear">${esc(t('m.comics.clearFilters'))}</button>` : ''}</div>` : ''}
+      ${list.map(({ c, i }) => {
+        const p = ctx.progress[String(c.id)];
+        return `<button class="cr-row" data-idx="${i}">
+          <span class="cr-cover f-${esc(c.format)}"><b>${esc(c.format.toUpperCase())}</b></span>
+          <span class="cr-meta"><b>${esc(nice(c))}</b>
+            <small>${c.size ? esc(fmtBytes(c.size)) : ''}${p ? `<span class="cr-pill">${esc(t('m.comics.stoppedAt', { n: p.page + 1 }))}</span>` : ''}</small></span>
+          <span class="m-fav cr-fav${ctx.favs && ctx.favs['m:' + course.id + ':' + c.id] ? ' on' : ''}" role="button" tabindex="0" data-fav="m:${esc(String(course.id))}:${esc(String(c.id))}" aria-label="${esc(t('m.fav.toggle'))}">${ICON.heart}</span>
+          <span class="cr-go">${ICON.chev}</span>
+        </button>`;
+      }).join('')}
+      ${!ctx.loading && !ctx.error && !ctx.done && ctx.comics.length ? `<button class="m-btn secondary" id="cr-more" ${ctx.loadingMore ? 'disabled' : ''}>${esc(ctx.loadingMore ? t('m.login.connecting') : t('m.comics.more'))}</button>` : ''}`;
+    root.querySelector('#cr-more')?.addEventListener('click', loadMore);
+    root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
+    root.querySelector('#cr-clear')?.addEventListener('click', () => { ctx.filters.format = ''; ctx.filters.status = ''; root.querySelector('#cr-status').value = ''; paintItems(); });
+    root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
+  }
+
+  function renderList() {
+    if (root.querySelector('#cr-items')) return paintItems(); // já está na tela: só atualiza a lista
+    const f = ctx.filters;
     root.innerHTML = `
       <div class="cr-list-wrap">
-        <div class="cr-top">
-          <button class="cr-btn" id="cr-back" aria-label="${esc(t('m.comics.back'))}">${ICON.back}</button>
-          <div class="cr-title">${esc(course.title)}</div>
-        </div>
-        <div class="cr-list">
-          <input id="cr-search" class="m-input" placeholder="${esc(t('m.comics.search'))}" value="${esc(ctx.query)}">
-          <div class="cr-chips">${FORMATS.map((x) => `<button class="cr-chip${f.format === x ? ' on' : ''}" data-fmt="${x}">${x ? x.toUpperCase() : esc(t('m.comics.fAll'))}</button>`).join('')}</div>
+        <div class="cr-head">
+          <div class="cr-top">
+            <button class="cr-btn" id="cr-back" aria-label="${esc(t('m.comics.back'))}">${ICON.back}</button>
+            <div class="cr-title">${esc(course.title)}</div>
+            <span class="cr-count" id="cr-count"></span>
+          </div>
+          <div class="cr-searchbox">
+            ${ICON.search}
+            <input id="cr-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="${esc(t('m.comics.search'))}" value="${esc(ctx.query)}">
+            <button class="cr-x" id="cr-clearq" aria-label="${esc(t('m.comics.clearFilters'))}" ${ctx.query ? '' : 'hidden'}>${ICON.x}</button>
+          </div>
+          <div class="cr-chips" id="cr-chips"></div>
           <div class="cr-selects">
             <select id="cr-status" class="cr-select" aria-label="${esc(t('m.comics.fStatus'))}">
-              <option value="" ${f.status === '' ? 'selected' : ''}>${esc(t('m.comics.fAll'))}</option>
+              <option value="" ${f.status === '' ? 'selected' : ''}>${esc(t('m.comics.fStatus'))}: ${esc(t('m.comics.fAll'))}</option>
               <option value="new" ${f.status === 'new' ? 'selected' : ''}>${esc(t('m.comics.stNew'))}</option>
               <option value="started" ${f.status === 'started' ? 'selected' : ''}>${esc(t('m.comics.stStarted'))}</option>
             </select>
             <select id="cr-sort" class="cr-select" aria-label="${esc(t('m.comics.fSort'))}">
-              ${SORTS.map((s) => `<option value="${s}" ${f.sort === s ? 'selected' : ''}>${esc(t('m.comics.sort.' + s))}</option>`).join('')}
+              ${SORTS.map((x) => `<option value="${x}" ${f.sort === x ? 'selected' : ''}>${esc(t('m.comics.sort.' + x))}</option>`).join('')}
             </select>
           </div>
-          ${ctx.loading ? `<div class="cr-empty"><span class="m-spinner"></span><div>${esc(t('m.comics.loadingList'))}</div></div>` : ''}
-          ${ctx.error ? `<div class="cr-empty">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(ctx.error)}</span><br><button class="m-chip" id="cr-retry">${esc(t('m.player.retry'))}</button></div>` : ''}
-          ${!ctx.loading && !ctx.error && !ctx.comics.length ? `<div class="cr-empty">${esc(t('m.comics.empty'))}</div>` : ''}
-          ${!ctx.loading && !ctx.error && ctx.comics.length && !list.length ? `<div class="cr-empty">${esc(t('m.comics.noMatch'))}${filtersOn ? `<button class="m-chip" id="cr-clear">${esc(t('m.comics.clearFilters'))}</button>` : ''}</div>` : ''}
-          ${list.map(({ c, i }) => {
-            const p = ctx.progress[String(c.id)];
-            return `<button class="cr-row" data-idx="${i}">
-              <span class="cr-no">${esc(c.format.toUpperCase())}</span>
-              <span class="cr-meta"><b>${esc(c.title || c.fileName)}</b>
-                <small>${esc(c.fileName)}${c.size ? ' · ' + esc(fmtBytes(c.size)) : ''}${p ? ' · ' + esc(t('m.comics.stoppedAt', { n: p.page + 1 })) : ''}</small></span>
-            </button>`;
-          }).join('')}
-          ${!ctx.loading && !ctx.error && !ctx.done && ctx.comics.length ? `<button class="m-btn secondary" id="cr-more" ${ctx.loadingMore ? 'disabled' : ''}>${esc(ctx.loadingMore ? t('m.login.connecting') : t('m.comics.more'))}</button>` : ''}
         </div>
+        <div class="cr-list"><div class="cr-items" id="cr-items"></div></div>
       </div>`;
     root.querySelector('#cr-back').onclick = close;
-    root.querySelector('#cr-more')?.addEventListener('click', loadMore);
     // a busca vai para o Telegram (rápida mesmo em canais com dezenas de milhares de edições)
-    root.querySelector('#cr-search').oninput = (e) => { ctx.query = e.target.value; clearTimeout(ctx.searchT); ctx.searchT = setTimeout(() => { loadList(true); }, 450); };
-    root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
-    root.querySelectorAll('.cr-chip').forEach((el) => { el.onclick = () => { ctx.filters.format = el.dataset.fmt; renderList(); }; });
-    root.querySelector('#cr-status').onchange = (e) => { ctx.filters.status = e.target.value; renderList(); };
-    root.querySelector('#cr-sort').onchange = (e) => { ctx.filters.sort = e.target.value; renderList(); };
-    root.querySelector('#cr-clear')?.addEventListener('click', () => { ctx.filters.format = ''; ctx.filters.status = ''; renderList(); });
-    root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
+    const q = root.querySelector('#cr-search');
+    q.oninput = () => { ctx.query = q.value; root.querySelector('#cr-clearq').hidden = !q.value; clearTimeout(ctx.searchT); ctx.searchT = setTimeout(() => { loadList(true); }, 400); };
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(ctx.searchT); q.blur(); loadList(); } });
+    root.querySelector('#cr-clearq').onclick = () => { q.value = ''; ctx.query = ''; root.querySelector('#cr-clearq').hidden = true; clearTimeout(ctx.searchT); loadList(); q.focus(); };
+    root.querySelector('#cr-status').onchange = (e) => { ctx.filters.status = e.target.value; paintItems(); };
+    root.querySelector('#cr-sort').onchange = (e) => { ctx.filters.sort = e.target.value; paintItems(); };
+    paintItems();
   }
 
   const pageOf = async (offsetId) => {

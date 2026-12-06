@@ -102,6 +102,8 @@ async function boot() {
     const all = (await drive.getComics(String(courseId))).filter((c) => !q || (c.title + ' ' + c.fileName).toLowerCase().includes(q));
     return { items: all.slice(from, from + lim), nextOffset: from + lim, done: from + lim >= all.length };
   });
+  h('getFavorites', () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])));
+  h('setFavorite', (key, on) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now() }; store.save(); return true; });
   h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
   h('setComicPage', (courseId, itemId, page, pos) => {
     const all = (store.data.comics ||= {});

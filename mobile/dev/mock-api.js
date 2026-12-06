@@ -73,6 +73,7 @@ function fakePdf(pages) {
   return new TextEncoder().encode(out);
 }
 const comicProg = {};
+const favs = {};
 const comics = [
   { id: 101, courseId: '9', title: 'Homem-Aranha #1', fileName: 'Homem-Aranha 001.cbz', format: 'cbz', size: 48e6 },
   { id: 102, courseId: '9', title: 'Homem-Aranha #2', fileName: 'Homem-Aranha 002.cbr', format: 'cbr', size: 52e6 },
@@ -84,6 +85,8 @@ window.api = {
   getComics: async () => comics,
   getComicsPage: async (cid, o = {}) => { const q = (o.search || '').toLowerCase(); const all = comics.filter((c) => !q || c.title.toLowerCase().includes(q)).slice().reverse(); const start = o.offsetId ? all.findIndex((c) => c.id === o.offsetId) + 1 : 0; const items = all.slice(start, start + 2); return { items, nextOffset: items.length ? items[items.length - 1].id : 0, done: start + 2 >= all.length }; },
   getComicFile: async (cid, id) => (id === 104 ? await fakeEpub() : id === 103 ? fakePdf(5) : id === 102 ? await fetch('/dev/real.cbr').then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : fakeCbz(8))) : fakeCbz(8)),
+  getFavorites: async () => ({ ...favs }),
+  setFavorite: async (k, on) => { if (on) favs[k] = 1; else delete favs[k]; return true; },
   getComicProgress: async () => comicProg,
   setComicPage: async (cid, id, page) => { comicProg[String(id)] = { page, at: Date.now() }; return true; },
   state: async () => ({ base: '/sw-video', hasCredentials: !location.search.includes('login'), hasSession: true, settings, sync, library: {} }),

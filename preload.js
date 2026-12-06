@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('api', {
   getComics: (courseId) => call('getComics', courseId),
   getComicsPage: (courseId, opts) => call('getComicsPage', courseId, opts),
   getComicFile: (courseId, msgId, format) => call('getComicFile', courseId, msgId, format),
+  getFavorites: () => call('getFavorites'),
+  setFavorite: (key, on) => call('setFavorite', key, on),
   getComicProgress: (courseId) => call('getComicProgress', courseId),
   setComicPage: (courseId, itemId, page, pos) => call('setComicPage', courseId, itemId, page, pos),
   setKind: (courseId, kind) => call('setKind', courseId, kind),

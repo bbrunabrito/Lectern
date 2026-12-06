@@ -52,6 +52,8 @@ export function createMobileApi() {
     getComics: (courseId) => tg.getComics(courseId),
     getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
     getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
+    getFavorites: async () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])),
+    setFavorite: async (key, on) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now() }; store.save(); return true; },
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
     setComicPage: async (courseId, itemId, page, pos) => {
       const all = (store.data.comics ||= {});

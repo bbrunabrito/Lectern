@@ -77,6 +77,10 @@ function get(url, headers = {}) {
     assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
     assert.strictEqual(comicFormat('livro.epub', ''), 'epub');
     const { episodeInfo, episodeLabel } = require('../core/movies');
+    const { mergeState } = require('../core/sync');
+    const mf = mergeState({ favorites: { 'c:1': { on: true, at: 5 }, 'c:2': { on: true, at: 1 } } }, { favorites: { 'c:1': { on: false, at: 9 }, 'c:3': { on: true, at: 2 } } });
+    assert.strictEqual(mf.favorites['c:1'].on, false); // o toque mais recente vence
+    assert.strictEqual(mf.favorites['c:2'].on && mf.favorites['c:3'].on, true);
     assert.strictEqual(episodeLabel(episodeInfo('Episódio 13 - Chuck Contra o Adeus', 'Chuck T05E13 Dublado.mp4')), 'Episódio 13 · Chuck Contra o Adeus');
     assert.strictEqual(episodeInfo('Black clover (S02)\n• Episode : 177', '').season, 2);
     assert.strictEqual(episodeInfo('01', 'x.mp4').episode, 1);

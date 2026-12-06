@@ -608,3 +608,41 @@ body.cr-open { overflow: hidden; }
 }
 .m-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #fff; }
 #p-buf-info { color: var(--text-soft); }
+
+/* ---- Lista de quadrinhos: cabeçalho fixo, busca com ícone, linhas com capa colorida ---- */
+.cr-head { padding: 0 16px 10px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; width: 100%; margin: 0 auto; background: var(--bg); }
+.cr-head .cr-top { padding: 8px 0 0; }
+.cr-count { font-size: 12px; font-weight: 700; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; min-width: 28px; text-align: center; }
+.cr-count:empty { display: none; }
+.cr-searchbox { display: flex; align-items: center; gap: 10px; padding: 0 12px; height: 48px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); }
+.cr-searchbox:focus-within { border-color: var(--accent); color: var(--accent); }
+.cr-searchbox input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 16px; }
+.cr-searchbox input::-webkit-search-cancel-button { display: none; }
+.cr-x { width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--elevated); color: var(--text-2); display: grid; place-items: center; flex: 0 0 auto; }
+.cr-x[hidden] { display: none; }
+.cr-items { display: flex; flex-direction: column; gap: 8px; }
+.cr-list { padding-top: 2px; }
+.cr-row { gap: 12px; padding: 10px 12px; border-radius: 16px; }
+.cr-cover { width: 44px; height: 58px; border-radius: 8px; display: grid; place-items: center; flex: 0 0 auto; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; background: linear-gradient(160deg, #5b6cff, #2a3199); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.cr-cover.f-cbr { background: linear-gradient(160deg, #f08a3c, #a8481a); }
+.cr-cover.f-pdf { background: linear-gradient(160deg, #e65a5a, #8f2323); }
+.cr-cover.f-epub { background: linear-gradient(160deg, #38b781, #1d6b49); }
+.cr-meta { flex: 1; }
+.cr-meta small { display: flex; align-items: center; gap: 8px; }
+.cr-pill { background: rgba(91, 108, 255, 0.18); color: #aeb7ff; border-radius: 999px; padding: 1px 8px; font-weight: 600; }
+.cr-go { color: var(--text-2); flex: 0 0 auto; display: grid; }
+.cr-skel { display: flex; flex-direction: column; gap: 8px; }
+.cr-skel-row { height: 78px; border-radius: 16px; background: linear-gradient(90deg, var(--surface) 25%, var(--elevated) 50%, var(--surface) 75%); background-size: 200% 100%; animation: cr-shim 1.2s linear infinite; }
+@keyframes cr-shim { to { background-position: -200% 0; } }
+
+/* ---- Favoritos ---- */
+.m-fav { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: rgba(255, 255, 255, 0.85); background: rgba(10, 12, 20, 0.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); flex: 0 0 auto; cursor: pointer; }
+.m-fav svg { fill: transparent; transition: transform 0.15s, fill 0.15s; }
+.m-fav.on { color: #ff5d7a; }
+.m-fav.on svg { fill: currentColor; transform: scale(1.1); }
+.m-card-cover .m-fav, .m-car-cover .m-fav { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.m-lesson .m-fav { background: transparent; align-self: center; color: var(--text-2, #8b8fa3); }
+.m-lesson .m-fav.on { color: #ff5d7a; }
+.cr-fav { background: transparent; color: var(--text-2, #8b8fa3); }
+.cr-fav.on { color: #ff5d7a; }
+.cr-chip.fav.on { background: #ff5d7a; }
