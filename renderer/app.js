@@ -492,7 +492,13 @@ async function renderAccount() {
   const run = async (btn, fn) => {
     btn.disabled = true;
     try { await fn(); toast(t('acc.ok')); await loadAfterSync(); }
-    catch (e) { toast(t('acc.err', { msg: e.message }), 6000); }
+    catch (e) {
+      // sessão da conta vencida: volta para o login em vez de ficar falhando em silêncio
+      if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED|NOT_SIGNED_IN|CREDENTIAL_TOO_OLD/.test(e.message || '')) {
+        await api.syncSignOut(); toast(t('acc.expired'), 7000); renderAccount(); return;
+      }
+      toast(t('acc.err', { msg: e.message }), 6000);
+    }
     btn.disabled = false;
   };
   if ($('#accIn')) {

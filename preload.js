@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   getLessons: (courseId, refresh) => call('getLessons', courseId, !!refresh),
   getMaterials: (courseId) => call('getMaterials', courseId),
   getComics: (courseId) => call('getComics', courseId),
+  getComicsPage: (courseId, opts) => call('getComicsPage', courseId, opts),
   getComicFile: (courseId, msgId, format) => call('getComicFile', courseId, msgId, format),
   getComicProgress: (courseId) => call('getComicProgress', courseId),
   setComicPage: (courseId, itemId, page) => call('setComicPage', courseId, itemId, page),
