@@ -2,6 +2,7 @@ import { mt } from './i18n-mobile.js';
 import { tmdbInfo, tmdbGenres, enrich } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
+import { checkUpdate, currentVersion } from './update.js';
 import { cacheSize, cacheClear, fmtBytes } from './comic-cache.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 
@@ -114,6 +115,7 @@ async function boot() {
   if (ok) {
     await loadData();
     render();
+    checkUpdate().then((u) => { if (u && !state.update) { state.update = u; if (state.tab === 'home' && !state.activeCourse && !state.playerLesson) render(); } });
   } else {
     state.loginStep = 2;
     state.loginKind = 'phone';
@@ -406,6 +408,8 @@ function renderHome() {
         <button class="m-avatar-btn" id="btn-go-account" aria-label="${t('m.nav.account')}">${icons.account()}</button>
       </div>
 
+      ${state.update ? `<div class="m-update"><div><b>${t('m.update.title', { v: esc(state.update.name) })}</b>${state.update.notes ? `<small>${esc(state.update.notes)}</small>` : ''}</div><a class="m-btn" href="${esc(state.update.url)}" target="_blank" rel="noopener">${t('m.update.btn')}</a></div>` : ''}
+
       ${lastCourse ? `
         <div class="m-sec-label">${t('m.home.continue')}</div>
         <div class="m-hero" data-open-course="${esc(lastCourse.id)}" style="background:${coverBg(lastCourse)}">
@@ -651,7 +655,7 @@ function renderAccount() {
         <button id="btn-cache-clear" class="m-btn secondary">${t('m.cache.clear')}</button>
       </div>
 
-      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile</p>
+      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile ${esc(currentVersion().name)}</p>
     </div>
   `;
 }

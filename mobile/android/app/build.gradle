@@ -1,5 +1,6 @@
 apply plugin: 'com.android.application'
 
+def appVer = new groovy.json.JsonSlurper().parse(rootProject.file('../version.json'))
 def ksProps = new Properties()
 def ksFile = rootProject.file('keystore.properties')
 if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
@@ -11,8 +12,8 @@ android {
         applicationId "app.lectern.mobile.poc"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVer.versionCode
+        versionName appVer.versionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

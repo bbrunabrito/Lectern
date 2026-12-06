@@ -1,8 +1,12 @@
 import { defineConfig } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import path from 'path';
+import { readFileSync } from 'fs';
+
+const ver = JSON.parse(readFileSync(path.resolve(__dirname, 'version.json'), 'utf8'));
 
 export default defineConfig({
+  define: { __APP_VERSION_CODE__: ver.versionCode, __APP_VERSION_NAME__: JSON.stringify(ver.versionName) },
   resolve: {
     alias: {
       telegram: path.resolve(__dirname, 'node_modules/telegram'),

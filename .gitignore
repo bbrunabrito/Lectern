@@ -14,3 +14,6 @@ mobile/dist-dev/
 # assinatura do APK release (segredos)
 mobile/android/keystore.properties
 *.jks
+
+# APK gerado pelo release (publicado no hosting, não versionado)
+hosting/*.apk
