@@ -907,7 +907,10 @@ function bindMainEvents() {
         render();
         window.scrollTo(0, y);
       };
-      try { state.lessons = await api.getLessons(c.id, false, partial); } catch (e) { state.lessons = keep; }
+      const tok = (state._lessonTok = {});
+      const stop = () => state.activeCourse !== c || state._lessonTok !== tok; // saiu do canal (ou abriu outro): para a leitura
+      try { state.lessons = await api.getLessons(c.id, false, partial, stop); } catch (e) { if (stop()) return; state.lessons = keep; }
+      if (stop()) return;
       (state.cachedLessons ||= {})[c.id] = state.lessons;
       state.loadingLessons = false;
       if (state.activeCourse === c) render();

@@ -61,7 +61,7 @@ export function createMobileApi() {
     },
     setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
     setKind: async (courseId, kind) => tg.setKind(courseId, kind),
-    getLessons: (courseId, refresh, onPartial) => tg.getLessons(courseId, { refresh: !!refresh, onPartial }),
+    getLessons: (courseId, refresh, onPartial, shouldStop) => tg.getLessons(courseId, { refresh: !!refresh, onPartial, shouldStop }),
     getMaterials: (courseId) => tg.getMaterials(courseId),
     prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
     getProgress: async () => store.getProgress(),

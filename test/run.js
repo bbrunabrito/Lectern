@@ -76,6 +76,11 @@ function get(url, headers = {}) {
     assert.strictEqual(messageToComic(doc('filme.mp4', 'video/mp4'), 'c'), null);
     assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
     assert.strictEqual(comicFormat('livro.epub', ''), 'epub');
+    const { episodeInfo, episodeLabel } = require('../core/movies');
+    assert.strictEqual(episodeLabel(episodeInfo('Episódio 13 - Chuck Contra o Adeus', 'Chuck T05E13 Dublado.mp4')), 'Episódio 13 · Chuck Contra o Adeus');
+    assert.strictEqual(episodeInfo('Black clover (S02)\n• Episode : 177', '').season, 2);
+    assert.strictEqual(episodeInfo('01', 'x.mp4').episode, 1);
+    assert.strictEqual(episodeInfo('Aula 1 - Introdução', 'a.mp4'), null);
     assert.strictEqual(comicFormat('', 'application/epub+zip'), 'epub');
     assert.strictEqual(messageToComic(doc('livro.epub', 'application/epub+zip'), 'c').format, 'epub');
     assert.strictEqual(messageToComic({ id: 1 }, 'c'), null);

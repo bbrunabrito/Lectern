@@ -7,6 +7,7 @@ function cleanTitle(caption, fileName, fallback) {
       const l = line
         .replace(/https?:\/\/\S+/g, '')
         .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, ' ')
+        .replace(/[​-‏⁠﻿]/g, '')
         .replace(/^\s*=\s*/, '')
         .replace(/\s*[-–—]?\s*indexado por\s+@\S+.*$/i, '')
         .replace(/\s+/g, ' ')
