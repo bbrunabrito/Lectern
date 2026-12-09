@@ -132,7 +132,8 @@ class SyncService {
     if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
     const f = j.fields || {};
     const tg = f.tgApiId && f.tgApiHash ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
-    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg };
+    const tmdb = f.tmdb && f.tmdb.stringValue ? String(f.tmdb.stringValue) : '';
+    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb };
   }
 
   async _putRemote(state, at) {
@@ -157,6 +158,16 @@ class SyncService {
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
   }
 
+  // Chave/token do TMDB (gratuito, só lê dados públicos de filmes) também vai para o documento privado da conta.
+  async _putTmdb(token) {
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tmdb', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tmdb: { stringValue: String(token || '') } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
   _local() {
     const d = this.store.data;
     return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds, comics: d.comics || {}, favorites: d.favorites || {} };
@@ -176,6 +187,10 @@ class SyncService {
       const lid = this.store.getSecret('apiId'), lh = this.store.getSecret('apiHash');
       if (remote && remote.tg && !(lid && lh)) { this.store.setSecret('apiId', remote.tg.apiId); this.store.setSecret('apiHash', remote.tg.apiHash); }
       else if (lid && lh && !(remote && remote.tg && remote.tg.apiId === String(lid) && remote.tg.apiHash === String(lh))) await this._putCredentials(lid, lh);
+      const lt = this.store.getSecret('tmdb') || '';
+      const rt = (remote && remote.tmdb) || '';
+      if (rt && !lt) this.store.setSecret('tmdb', rt);          // outro aparelho já cadastrou: usa aqui
+      else if (lt && lt !== rt) await this._putTmdb(lt);        // este aparelho tem e a conta não
       d.sync = { ...(d.sync || {}), lastSync: now, error: '' };
       if (this.store._write) this.store._write(this.store.file, d); else this.store.flush();
     } catch (e) {

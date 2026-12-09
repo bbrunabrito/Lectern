@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "2.4",
+  "versionCode": 7,
+  "versionName": "2.5",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "Telefone salvo no aparelho: não precisa digitar de novo no login.",
+  "notes": "Chave do TMDB sincroniza com a conta: cole uma vez e vale em todos os aparelhos.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",

@@ -29,7 +29,7 @@ export function createMobileApi() {
       return true;
     },
     hasTmdb: async () => !!store.getSecret('tmdb'),
-    setTmdbKey: async (k) => { const v = String(k || '').trim(); if (v) store.setSecret('tmdb', v); else store.delSecret('tmdb'); return !!v; },
+    setTmdbKey: async (k) => { const v = String(k || '').trim(); if (v) store.setSecret('tmdb', v); else store.delSecret('tmdb'); if (sync.signedIn) sync.sync().catch(() => {}); return !!v; },
     tmdb: async (path) => {
       const k = store.getSecret('tmdb');
       if (!k) throw new Error('401');
