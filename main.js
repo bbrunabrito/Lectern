@@ -31,6 +31,7 @@ function send(ev) {
 function createWindow() {
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
+    icon: path.join(__dirname, 'build', 'icon.png'),
     width: 1320,
     height: 820,
     minWidth: 980,
@@ -130,6 +131,18 @@ async function boot() {
   h('getNote', (courseId, lessonId) => store.getNote(courseId, lessonId));
   h('setNote', (courseId, lessonId, text) => store.setNote(courseId, lessonId, text));
   h('setSettings', (patch) => store.setSettings(patch));
+  // Aviso de versão nova: o mesmo version.json do celular traz o campo `desktop` com a versão do instalador.
+  h('checkUpdate', async () => {
+    try {
+      const r = await fetch('https://lectern-sync-wa.web.app/version.json?t=' + Date.now(), { signal: AbortSignal.timeout(6000) });
+      const d = (await r.json()).desktop;
+      if (!d || !d.version) return null;
+      const num = (v) => String(v).split('.').map((x) => parseInt(x, 10) || 0);
+      const a = num(d.version), b = num(app.getVersion());
+      for (let i = 0; i < 3; i++) { if ((a[i] || 0) > (b[i] || 0)) return { name: String(d.version), url: String(d.url || ''), notes: String(d.notes || '') }; if ((a[i] || 0) < (b[i] || 0)) break; }
+    } catch { /* sem rede: sem aviso */ }
+    return null;
+  });
   h('openExternal', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
   h('download', async (courseId, lessonId, suggested) => {
     const r = await dialog.showSaveDialog(win, { defaultPath: suggested || `lesson-${lessonId}.mp4` });

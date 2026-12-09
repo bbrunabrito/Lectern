@@ -17,6 +17,7 @@
     "productName": "Lectern",
     "files": [
       "main.js",
+      "build/icon.png",
       "preload.js",
       "src/**/*",
       "renderer/**/*",

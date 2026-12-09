@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   getNote: (courseId, lessonId) => call('getNote', courseId, lessonId),
   setNote: (courseId, lessonId, text) => call('setNote', courseId, lessonId, text),
   setSettings: (patch) => call('setSettings', patch),
+  checkUpdate: () => call('checkUpdate'),
   openExternal: (url) => call('openExternal', url),
   download: (courseId, lessonId, name) => call('download', courseId, lessonId, name),
   driveStatus: () => call('driveStatus'),

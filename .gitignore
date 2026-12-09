@@ -17,3 +17,6 @@ mobile/android/keystore.properties
 
 # APK gerado pelo release (publicado no hosting, não versionado)
 hosting/*.apk
+
+.firebase/
+dist/

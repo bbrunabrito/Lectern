@@ -3,7 +3,7 @@ import { tmdbInfo, tmdbGenres, enrich } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
-import { cacheSize, cacheClear, fmtBytes } from './comic-cache.js';
+import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 
 // Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
@@ -574,6 +574,14 @@ function renderLibraries() {
   `;
 }
 
+function cacheListHtml() {
+  const by = cacheByCourse();
+  return Object.entries(by).sort((x, y) => y[1] - x[1]).map(([cid, size]) => {
+    const c = (state.courses || []).find((x) => String(x.id) === cid);
+    return `<div class="m-cache-row"><span>${esc(c ? c.title : cid)}</span><small>${fmtBytes(size)}</small><button class="m-link" data-cache-course="${esc(cid)}">${t('m.cache.clearOne')}</button></div>`;
+  }).join('');
+}
+
 function renderAccount() {
   const loggedSync = !!(state.sync && state.sync.email);
   const name = (state.me && state.me.name) || 'Telegram';
@@ -653,6 +661,7 @@ function renderAccount() {
       <div class="m-box">
         <div class="m-muted" id="cache-info" style="margin-bottom:10px">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</div>
         <button id="btn-cache-clear" class="m-btn secondary">${t('m.cache.clear')}</button>
+        <div id="cache-list">${cacheListHtml()}</div>
       </div>
 
       <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile ${esc(currentVersion().name)}</p>
@@ -1148,8 +1157,17 @@ function bindMainEvents() {
     state.hasTmdb = await api.setTmdbKey(v);
     render();
   });
+  document.querySelectorAll('[data-cache-course]').forEach((b) => b.addEventListener('click', async () => {
+    await cacheClearCourse(b.dataset.cacheCourse);
+    const info = document.getElementById('cache-info');
+    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(cacheSize()) });
+    const list = document.getElementById('cache-list');
+    if (list) { list.innerHTML = cacheListHtml(); }
+    render();
+  }));
   document.getElementById('btn-cache-clear')?.addEventListener('click', async () => {
     await cacheClear();
+    const list = document.getElementById('cache-list'); if (list) list.innerHTML = '';
     const info = document.getElementById('cache-info');
     if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
   });

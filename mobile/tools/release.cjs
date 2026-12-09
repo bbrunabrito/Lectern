@@ -23,5 +23,6 @@ run(process.platform === 'win32' ? './gradlew assembleRelease -q' : './gradlew a
 const out = path.resolve(root, '..', 'hosting');
 fs.mkdirSync(out, { recursive: true });
 fs.copyFileSync(path.join(root, 'android/app/build/outputs/apk/release/app-release.apk'), path.join(out, 'Lectern.apk')); // vai para o GitHub Releases (o Firebase Spark não aceita APK)
-fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ versionCode: v.versionCode, versionName: v.versionName, url: 'https://github.com/wanderalvess/Lectern/releases/latest', notes }, null, 2) + '\n');
+const prev = (() => { try { return JSON.parse(fs.readFileSync(path.join(out, 'version.json'), 'utf8')); } catch { return {}; } })();
+fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ ...prev, versionCode: v.versionCode, versionName: v.versionName, url: 'https://github.com/wanderalvess/Lectern/releases/latest', notes }, null, 2) + '\n');
 console.log(`\nVersão ${v.versionName} (${v.versionCode}) pronta em hosting/. Publique com: firebase deploy --only hosting`);

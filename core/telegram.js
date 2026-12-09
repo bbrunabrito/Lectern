@@ -482,7 +482,20 @@ class TelegramService extends Emitter {
     // Seção/submódulo de cada aula, conforme o índice do canal.
     const sec = this._sections(courseId);
     const kind = isLib ? this._kindOf(courseId, '') : '';
-    return items.map((l0) => {
+    // Vídeos fixados no canal de filmes/séries costumam ser avisos ou propaganda: não entram na lista.
+    let pinned = new Set();
+    if (isLib) {
+      const pc = (this.store.data.pinned ||= {});
+      if (!pc[courseId] || refresh) {
+        try {
+          const pins = await this.client.getMessages(peer, { filter: new Api.InputMessagesFilterPinned(), limit: 20 });
+          pc[courseId] = pins.filter((m) => m && m.media && m.media.document).map((m) => m.id);
+          this.store.save();
+        } catch { /* sem a lista de fixados, nada é escondido */ }
+      }
+      pinned = new Set(pc[courseId] || []);
+    }
+    return items.filter((l0) => !pinned.has(l0.id)).map((l0) => {
       let l = !isLib && l0.caption ? { ...l0, title: cleanTitle(l0.caption, l0.fileName, '') || l0.title } : l0; // títulos recalculados (listas antigas tinham "ext")
       if (isLib && (kind === 'series' || kind === 'anime')) { const e = episodeInfo(l0.caption, l0.fileName); if (e) l = { ...l0, title: episodeLabel(e), section: e.season ? 'Temporada ' + e.season : (l0.section || '') }; } // série/anime: temporada e episódio da legenda
       if (l.title && /[​-‏⁠﻿]/.test(l.title)) l = { ...l, title: l.title.replace(/[​-‏⁠﻿]/g, '').trim() };

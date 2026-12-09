@@ -45,6 +45,21 @@ export function cacheSize() {
   return Object.values(readIdx()).reduce((s, e) => s + e.size, 0);
 }
 
+// Espaço usado por canal (a chave é "<canal>:<edição>") e limpeza de um canal só.
+export function cacheByCourse() {
+  const out = {};
+  for (const [k, e] of Object.entries(readIdx())) { const cid = k.slice(0, k.lastIndexOf(':')); out[cid] = (out[cid] || 0) + e.size; }
+  return out;
+}
+export async function cacheClearCourse(cid) {
+  const idx = readIdx();
+  try {
+    const c = ok() ? await caches.open(NAME) : null;
+    for (const k of Object.keys(idx)) if (k.slice(0, k.lastIndexOf(':')) === String(cid)) { if (c) await c.delete(url(k)); delete idx[k]; }
+  } catch {}
+  writeIdx(idx);
+}
+
 export async function cacheClear() {
   try { if (ok()) await caches.delete(NAME); } catch {}
   writeIdx({});

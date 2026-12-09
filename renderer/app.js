@@ -257,6 +257,14 @@ $$('#screen-login input').forEach((i) => i.addEventListener('keydown', (e) => { 
 // ---------- main app
 async function enterApp() {
   show('screen-main');
+  api.checkUpdate().then((u) => {
+    if (!u) return;
+    const bar = $('#updBar');
+    bar.innerHTML = `<span>${esc(t('upd.title', { v: u.name }))}${u.notes ? ' · ' + esc(u.notes) : ''}</span><button class="btn small primary" id="updGo">${esc(t('upd.btn'))}</button><button class="btn small" id="updX">×</button>`;
+    bar.classList.remove('hidden');
+    $('#updGo').onclick = () => api.openExternal(u.url);
+    $('#updX').onclick = () => bar.classList.add('hidden');
+  }).catch(() => {});
   api.me().then((m) => {
     state.me = m;
     $('#meName').textContent = (m.name || '').split(' ')[0] || t('menu.account');

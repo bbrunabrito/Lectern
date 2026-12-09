@@ -335,3 +335,7 @@ textarea { width: 100%; min-height: 180px; resize: vertical; background: var(--s
 .cr-text { max-width: 720px; width: 100%; margin: 0 auto; line-height: 1.7; font-size: 17px; text-align: left; overflow-wrap: anywhere; }
 .cr-text img { max-width: 100%; height: auto; display: block; margin: 12px auto; border-radius: 6px; }
 .cr-text a[data-spine] { color: var(--accent, #7aa2ff); cursor: pointer; }
+
+.upd { display: flex; align-items: center; gap: 12px; padding: 8px 18px; background: linear-gradient(90deg, #3b3f8f, #25285e); font-size: 13.5px; }
+.upd.hidden { display: none; }
+.upd span { flex: 1; }
