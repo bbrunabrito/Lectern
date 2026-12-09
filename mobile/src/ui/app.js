@@ -923,7 +923,7 @@ function renderPlayer() {
   const showUi = () => { ui.classList.remove('hidden'); clearTimeout(hideT); if (!video.paused) hideT = setTimeout(() => ui.classList.add('hidden'), 3000); };
   video.addEventListener('playing', () => { clearTimeout(hideT); hideT = setTimeout(() => ui.classList.add('hidden'), 3000); });
   video.addEventListener('pause', () => { clearTimeout(hideT); ui.classList.remove('hidden'); });
-  ui.addEventListener('click', (e) => { if (e.target === ui) ui.classList.add('hidden'); else showUi(); });
+  ui.addEventListener('click', (e) => { if (e.target === ui) tapVideo(e); else showUi(); });
   ui.addEventListener('input', showUi);
   video.onended = () => {
     saveProg();
@@ -942,7 +942,7 @@ function renderPlayer() {
     h.textContent = (side < 0 ? '« 10 s' : '10 s »');
     h.classList.remove('go'); void h.offsetWidth; h.classList.add('go');
   };
-  video.onclick = (e) => {
+  const tapVideo = (e) => {
     const w = video.clientWidth, x = e.clientX - video.getBoundingClientRect().left;
     const side = x < w * 0.33 ? -1 : x > w * 0.67 ? 1 : 0;
     const now = Date.now();
@@ -955,6 +955,7 @@ function renderPlayer() {
     lastTap = now; lastSide = side;
     if (ui.classList.contains('hidden')) showUi(); else ui.classList.add('hidden');
   };
+  video.onclick = tapVideo;
 
   playBtn.onclick = (e) => {
     e.stopPropagation();

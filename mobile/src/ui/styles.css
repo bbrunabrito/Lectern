@@ -692,3 +692,5 @@ img[data-cover]:not(.ok) { visibility: hidden; }
 .m-player-top { gap: 6px; }
 .m-player-top .m-icon-btn { flex: 0 0 auto; }
 .p-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+
+#btn-resume-course { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; text-align: center; }
