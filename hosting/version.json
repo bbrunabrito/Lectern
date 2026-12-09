@@ -1,8 +1,8 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
+  "versionCode": 2,
+  "versionName": "2.0",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "",
+  "notes": "Novidades da 2.0: progresso real nos cursos (X de Y aulas), Continuar assistindo/lendo no Início, quadrinhos com zoom e retomada na página, filtros de aulas (em andamento, concluídas, não vistas), marcar aula como concluída e painel de fim, velocidade e toque duplo no player, sequência de dias estudando.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",
