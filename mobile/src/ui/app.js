@@ -64,13 +64,21 @@ const fmtTime = (sec) => {
   return `${m}:${String(r).padStart(2, '0')}`;
 };
 
-function coursePct(courseId) {
+// Progresso real do curso: aulas concluídas / total de aulas (não só das que foram abertas)
+function courseCounts(courseId) {
   const p = state.progress[courseId] || {};
-  const vals = Object.values(p);
-  if (!vals.length) return 0;
-  const done = vals.filter((x) => x.done).length;
-  return Math.round((done / vals.length) * 100);
+  const done = Object.values(p).filter((x) => x.done).length;
+  const cl = state.cachedLessons?.[courseId]?.length || 0;
+  const c = state.courses.find((x) => x.id === courseId);
+  const total = Math.max(cl, Number(c && c.count) || 0, Object.keys(p).length);
+  return { done, total };
 }
+function coursePct(courseId) {
+  const { done, total } = courseCounts(courseId);
+  return total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+}
+const courseStarted = (courseId) => Object.keys(state.progress[courseId] || {}).length > 0;
+const fmtLong = (sec) => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
 
 function avatarUrl(courseId, big = true) {
   return `${state.base}/${big ? 'A' : 'a'}/${encodeURIComponent(courseId)}`;
@@ -83,6 +91,8 @@ async function loadData() {
   state.favs = api.getFavorites ? await api.getFavorites() : {};
   state.favLessons = api.getFavoriteLessons ? await api.getFavoriteLessons() : [];
   state.favComics = api.getFavoriteComics ? await api.getFavoriteComics() : [];
+  state.recentComics = api.getRecentComics ? await api.getRecentComics() : [];
+  state.streak = api.getStreak ? await api.getStreak() : 0;
   state._visible = state._visible || [];
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
@@ -407,6 +417,10 @@ function renderHome() {
   const videos = shownVideos();
   const lastCourse = state.last ? videos.find((c) => c.id === state.last.courseId) || videos[0] : videos[0];
   const lastPct = lastCourse ? coursePct(lastCourse.id) : 0;
+  const lc = lastCourse ? courseCounts(lastCourse.id) : { done: 0, total: 0 };
+  const lcl = lastCourse ? (state.cachedLessons?.[lastCourse.id] || []) : [];
+  const lpm = lastCourse ? (state.progress[lastCourse.id] || {}) : {};
+  const lastNext = lcl.find((l) => lpm[l.id] && !lpm[l.id].done) || lcl.find((l) => !(lpm[l.id] && lpm[l.id].done));
 
   return `
     <div class="m-page">
@@ -417,6 +431,8 @@ function renderHome() {
 
       ${state.update ? `<div class="m-update"><div><b>${t('m.update.title', { v: esc(state.update.name) })}</b>${state.update.notes ? `<small>${esc(state.update.notes)}</small>` : ''}</div><a class="m-btn" href="${esc(state.update.url)}" target="_blank" rel="noopener">${t('m.update.btn')}</a></div>` : ''}
 
+      ${state.streak >= 1 ? `<div class="m-streak">🔥 ${state.streak === 1 ? t('m.home.streakOne') : t('m.home.streak', { n: state.streak })}</div>` : ''}
+
       ${lastCourse ? `
         <div class="m-sec-label">${t('m.home.continue')}</div>
         <div class="m-hero" data-open-course="${esc(lastCourse.id)}" style="background:${coverBg(lastCourse)}">
@@ -424,13 +440,27 @@ function renderHome() {
           <div class="m-hero-body">
             <div>
               <h2 class="m-hero-title">${esc(lastCourse.title)}</h2>
-              <p class="m-hero-sub">${lastPct}%</p>
+              <p class="m-hero-sub">${t('m.home.heroSub', { done: lc.done, total: lc.total, pct: lastPct })}</p>
+              ${lastNext ? `<p class="m-hero-sub m-hero-next">${t('m.home.heroNext', { title: esc(lastNext.title) })}</p>` : ''}
             </div>
             <button class="m-play-circle" aria-label="${t('m.course.continue')}">${icons.play(22)}</button>
           </div>
           <div class="m-prog-bar"><div class="m-prog-fill" style="width:${lastPct}%"></div></div>
         </div>
       ` : ''}
+
+      ${(() => {
+        const more = videos.filter((c) => courseStarted(c.id) && coursePct(c.id) < 100 && (!lastCourse || c.id !== lastCourse.id)).slice(0, 12);
+        if (!more.length) return '';
+        return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.inProgress')}</h3></div><div class="m-carousel">${more.map((c) => cardHtml(c)).join('')}</div>`;
+      })()}
+
+      ${(() => {
+        const rc = (state.recentComics || []).filter((l) => courses.some((c) => c.id === l.courseId));
+        if (!rc.length) return '';
+        return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.continueReading')}</h3></div>
+          <div class="m-fav-list">${rc.slice(0, 6).map((l) => `<div class="m-fav-row" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}"><span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(t('m.comics.stoppedAt', { n: l.page + 1 }))}</small></span></div>`).join('')}</div>`;
+      })()}
 
       ${(() => {
         const favs = courses.filter((c) => isFav('c:' + c.id));
@@ -479,7 +509,7 @@ function renderCourses() {
     if (state.kindFilter !== 'all' && kindOf(c) !== state.kindFilter) return false;
     if (q && !c.title.toLowerCase().includes(q)) return false;
     const pct = coursePct(c.id);
-    if (state.coursesFilter === 'inProgress') return pct > 0 && pct < 100;
+    if (state.coursesFilter === 'inProgress') return courseStarted(c.id) && pct < 100;
     if (state.coursesFilter === 'done') return pct >= 100;
     if (state.coursesFilter === 'favs') return isFav('c:' + c.id);
     return true;
@@ -704,6 +734,9 @@ function renderCourseDetail() {
   let visible = state.activeSection ? state.lessons.filter((l) => l.section === state.activeSection) : state.lessons;
   if (q) visible = visible.filter((l) => norm(l.title).includes(q));
   if (state.lessonFav) visible = visible.filter((l) => isFav('l:' + c.id + ':' + l.id));
+  const pmap = state.progress[c.id] || {};
+  const lst = state.lessonStatus || '';
+  if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
   const f = state.lessonFilter;
   const years = isFilm ? [...new Set(state.lessons.map((l) => lessonInfo(l).year).filter(Boolean))].sort((a, b) => b - a) : [];
   if (isFilm) {
@@ -722,7 +755,15 @@ function renderCourseDetail() {
   state._visible = isFilm && state.hasTmdb ? visible : [];
   const pct = coursePct(c.id);
   const progMap = state.progress[c.id] || {};
-  const resumeLesson = state.lessons.find((l) => progMap[l.id] && !progMap[l.id].done) || state.lessons[0];
+  const doneN = state.lessons.filter((l) => progMap[l.id] && progMap[l.id].done).length;
+  const startedAny = Object.keys(progMap).length > 0;
+  const allDone = state.lessons.length > 0 && doneN >= state.lessons.length;
+  const lastP = state.last && String(state.last.courseId) === String(c.id) ? state.lessons.find((l) => String(l.id) === String(state.last.lessonId) && !(progMap[l.id] && progMap[l.id].done)) : null;
+  const resumeLesson = lastP || state.lessons.find((l) => progMap[l.id] && !progMap[l.id].done && progMap[l.id].pos > 0) || state.lessons.find((l) => !(progMap[l.id] && progMap[l.id].done)) || state.lessons[0];
+  const resumeIdx = resumeLesson ? state.lessons.indexOf(resumeLesson) + 1 : 0;
+  const ctaLabel = allDone ? t('m.course.review') : !startedAny ? t('m.course.start') : `${t('m.course.continueN', { n: resumeIdx })} · ${esc(resumeLesson ? resumeLesson.title : '')}`;
+  const totalSec = state.lessons.reduce((s, l) => s + (l.duration || 0), 0);
+  const secStat = (s) => { const ls = state.lessons.filter((l) => l.section === s); return `${ls.filter((l) => progMap[l.id] && progMap[l.id].done).length}/${ls.length}`; };
 
   return `
     <div class="m-app no-tabs">
@@ -733,11 +774,12 @@ function renderCourseDetail() {
       </div>
       <div class="m-page">
         <h1 class="m-detail-title">${esc(c.title)}</h1>
-        <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct })}`}</p>
+        <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct }) + (totalSec ? ' · ' + fmtLong(totalSec) : '')}`}</p>
         <div class="m-searchrow">
           <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
           <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
         </div>
+        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen']].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${t(k)}</button>`).join('')}</div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -747,14 +789,14 @@ function renderCourseDetail() {
         </div>` : ''}
         ${resumeLesson && !isFilm ? `
           <button class="m-btn" id="btn-resume-course" data-play-lesson="${resumeLesson.id}">
-            ${icons.play(18)} ${t('m.course.continue')} · ${esc(resumeLesson.title)}
+            ${icons.play(18)} ${ctaLabel}
           </button>
         ` : ''}
 
         ${sections.length ? `
           <div class="m-chips">
             ${sections.map((s) => `
-              <button class="m-chip ${state.activeSection === s ? 'active' : ''}" data-section="${esc(s)}">${esc(s)}</button>
+              <button class="m-chip ${state.activeSection === s ? 'active' : ''}" data-section="${esc(s)}">${esc(s)}${isFilm ? '' : ' · ' + secStat(s)}</button>
             `).join('')}
           </div>
         ` : ''}
@@ -823,6 +865,7 @@ function renderPlayer() {
           </div>
           <button class="m-icon-btn" id="p-fit" aria-label="${t('m.player.fill')}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
           <button class="m-icon-btn" id="p-rotate" aria-label="${t('m.player.rotate')}">${icons.rotate()}</button>
+          <button class="m-icon-btn" id="p-done" aria-label="${t('m.player.markDone')}">${icons.check()}</button>
           <button class="m-icon-btn" id="p-notes">${icons.note()}</button>
           <button class="m-chip" id="p-rate">1x</button>
         </div>
@@ -925,13 +968,38 @@ function renderPlayer() {
   video.addEventListener('pause', () => { clearTimeout(hideT); ui.classList.remove('hidden'); });
   ui.addEventListener('click', (e) => { if (e.target === ui) tapVideo(e); else showUi(); });
   ui.addEventListener('input', showUi);
+  const toast = (text) => { const h = document.createElement('div'); h.className = 'p-toast'; h.textContent = text; document.querySelector('.m-player').appendChild(h); setTimeout(() => h.remove(), 1800); };
+  const markBtn = document.getElementById('p-done');
+  markBtn.classList.toggle('active', !!(state.progress[c.id]?.[l.id]?.done));
+  markBtn.onclick = (e) => {
+    e.stopPropagation();
+    const was = !!(state.progress[c.id]?.[l.id]?.done);
+    const patch = { pos: video.currentTime || 0, dur: video.duration || l.duration || 0, done: !was };
+    Promise.resolve(api.setProgress(c.id, l.id, patch)).catch(() => {});
+    ((state.progress[c.id] ||= {})[l.id] = { ...(state.progress[c.id][l.id] || {}), ...patch });
+    markBtn.classList.toggle('active', !was);
+    toast(was ? t('m.player.unmarked') : t('m.player.marked'));
+  };
+  const showEnd = () => {
+    if (document.getElementById('p-end')) return;
+    const box = document.createElement('div');
+    box.id = 'p-end'; box.className = 'm-p-end';
+    box.innerHTML = `<div class="m-p-end-ck">${icons.check()}</div><h3>${t(next ? 'm.player.chapterDone' : 'm.player.lastLesson')}</h3>
+      ${next ? `<button class="m-btn" id="pe-next">${icons.play(18)} ${t('m.player.next', { title: esc(next.title) })}</button>` : ''}
+      <button class="m-btn secondary" id="pe-replay">${t('m.player.replay')}</button>
+      <button class="m-btn secondary" id="pe-back">${t('m.player.backCourse')}</button>`;
+    document.querySelector('.m-player').appendChild(box);
+    box.querySelector('#pe-next')?.addEventListener('click', () => { clearInterval(timer); state.playerLesson = next; renderPlayer(); });
+    box.querySelector('#pe-replay').onclick = () => { box.remove(); video.currentTime = 0; video.play().catch(() => {}); };
+    box.querySelector('#pe-back').onclick = () => document.getElementById('p-back').click();
+  };
   video.onended = () => {
     saveProg();
     if (next && state.settings.autoNext !== false) {
       clearInterval(timer);
       state.playerLesson = next;
       renderPlayer();
-    }
+    } else showEnd();
   };
   // toque duplo nas laterais: volta/avança 10 s (com aviso na tela); no centro mostra/esconde os controles
   let lastTap = 0, lastSide = 0;
@@ -1046,7 +1114,7 @@ function render() {
 
 function bindMainEvents() {
   document.querySelectorAll('[data-tab]').forEach((el) => {
-    el.onclick = () => { state.tab = el.dataset.tab; render(); };
+    el.onclick = async () => { state.tab = el.dataset.tab; if (state.tab === 'home') { if (api.getRecentComics) state.recentComics = await api.getRecentComics(); if (api.getStreak) state.streak = await api.getStreak(); } render(); };
   });
   document.getElementById('btn-go-account')?.addEventListener('click', () => { state.tab = 'account'; render(); });
   document.getElementById('btn-see-all')?.addEventListener('click', () => { state.tab = 'courses'; render(); });
@@ -1060,6 +1128,14 @@ function bindMainEvents() {
     };
   });
 
+  document.querySelectorAll('[data-resume-comic]').forEach((el) => {
+    el.onclick = () => {
+      const [cid, id] = el.dataset.resumeComic.split('|');
+      const c = state.courses.find((x) => x.id === cid);
+      if (c) openComics({ api, course: c, t, resume: { id, title: el.dataset.rtitle }, onClose: async () => { state.recentComics = api.getRecentComics ? await api.getRecentComics() : []; render(); } });
+    };
+  });
+
   document.querySelectorAll('[data-open-course]').forEach((el) => {
     el.onclick = async () => {
       const c = state.courses.find((x) => x.id === el.dataset.openCourse);
@@ -1067,7 +1143,7 @@ function bindMainEvents() {
       if (c.kind === 'comic') { openComics({ api, course: c, t, onClose: render }); return; }
       state.activeCourse = c;
       state.activeSection = null;
-      state.lessonsQuery = ''; state.lessonFav = false; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
+      state.lessonsQuery = ''; state.lessonFav = false; state.lessonStatus = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
       state.lessons = state.cachedLessons?.[c.id] || [];
       state.materials = [];
       state.loadingLessons = true;
@@ -1254,6 +1330,9 @@ function bindCourseDetail() {
     ls.onblur = () => { state._lsFocus = false; };
   }
   document.getElementById('l-more')?.addEventListener('click', () => { state.lessonsShown = (state.lessonsShown || 200) + 300; const y = window.scrollY; render(); window.scrollTo(0, y); });
+  document.querySelectorAll('[data-lstatus]').forEach((el) => {
+    el.onclick = () => { state.lessonStatus = el.dataset.lstatus; render(); };
+  });
   document.querySelectorAll('[data-section]').forEach((el) => {
     el.onclick = () => {
       state.activeSection = state.activeSection === el.dataset.section ? null : el.dataset.section;

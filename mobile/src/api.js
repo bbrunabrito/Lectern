@@ -71,9 +71,12 @@ export function createMobileApi() {
       .map(([k, v]) => { const [, cid, id] = k.split(':'); return { courseId: cid, id, title: v.t, at: v.at || 0 }; })
       .sort((a, b) => b.at - a.at),
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
-    setComicPage: async (courseId, itemId, page, pos) => {
+    getStreak: async () => store.getStreak(),
+    getRecentComics: async () => Object.entries(store.data.comics || {}).flatMap(([cid, m]) => Object.entries(m || {}).filter(([, v]) => v && v.t).map(([id, v]) => ({ courseId: cid, id, title: v.t, page: v.page || 0, at: v.at || 0 }))).sort((x, y) => y.at - x.at).slice(0, 8),
+    setComicPage: async (courseId, itemId, page, pos, title) => {
       const all = (store.data.comics ||= {});
-      (all[String(courseId)] ||= {})[String(itemId)] = { page, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), at: Date.now() };
+      (all[String(courseId)] ||= {})[String(itemId)] = { page, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), ...(title ? { t: String(title).slice(0, 120) } : {}), at: Date.now() };
+      store.touchDay();
       store.save();
       return true;
     },

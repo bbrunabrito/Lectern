@@ -154,14 +154,14 @@ async function openIssue(api, course, comic, onProgress) {
 
 // ---------- telas ----------
 
-export function openComics({ api, course, t, onClose }) {
+export function openComics({ api, course, t, onClose, resume }) {
   const root = document.createElement('div');
   root.id = 'comics-root';
   root.className = 'cr-root';
   document.body.appendChild(root);
   document.body.classList.add('cr-open');
 
-  const ctx = { comics: [], progress: {}, query: '', reader: null, favs: {}, filters: { format: '', status: '', sort: 'new', fav: false } };
+  const ctx = { comics: [], progress: {}, query: resume ? String(resume.title || '').slice(0, 60) : '', reader: null, favs: {}, filters: { format: '', status: '', sort: 'new', fav: false } };
   if (api.getFavorites) api.getFavorites().then((f) => { ctx.favs = f || {}; if (root.querySelector('#cr-items')) paintItems(); });
   const onFav = (e) => { const { key, on } = e.detail; if (on) ctx.favs[key] = 1; else delete ctx.favs[key]; if (ctx.filters.fav && !on && root.querySelector('#cr-items')) paintItems(); };
   window.addEventListener('lectern:fav', onFav);
@@ -272,6 +272,7 @@ export function openComics({ api, course, t, onClose }) {
     } catch (e) { if (token === ctx.listToken) ctx.error = e.message || String(e); }
     if (token !== ctx.listToken) return;
     ctx.loading = false;
+    if (resume && !ctx._resumed) { ctx._resumed = true; const i = ctx.comics.findIndex((x) => String(x.id) === String(resume.id)); if (i >= 0) { renderList(); startReader(i); return; } }
     const focused = document.activeElement && document.activeElement.id === 'cr-search';
     renderList();
     if (focused) { const el = root.querySelector('#cr-search'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -301,7 +302,7 @@ export function openComics({ api, course, t, onClose }) {
     const c = ctx.comics[r.idx];
     const pos = r.pos > 0 ? r.pos : 0;
     ctx.progress[String(c.id)] = { page: r.cur, ...(pos ? { pos } : {}), at: Date.now() };
-    api.setComicPage(course.id, c.id, r.cur, pos).catch(() => {});
+    api.setComicPage(course.id, c.id, r.cur, pos, nice(c)).catch(() => {});
   }
 
   async function startReader(idx) {
@@ -447,7 +448,7 @@ export function openComics({ api, course, t, onClose }) {
           <input id="cr-slider" class="m-seek" type="range" min="0" max="${r.src.count - 1}" value="${r.cur}">
         </div>` : ''}
       </div>`;
-    root.querySelector('#cr-close').onclick = () => { stopReader(); loadListFast(); };
+    root.querySelector('#cr-close').onclick = () => { if (resume) { close(); return; } stopReader(); loadListFast(); }; // veio do Início: volta para lá
     if (!hasSrc) return;
     applyReaderLook();
     const fitBtn = root.querySelector('#cr-fit');

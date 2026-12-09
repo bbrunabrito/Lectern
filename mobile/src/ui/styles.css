@@ -694,3 +694,18 @@ img[data-cover]:not(.ok) { visibility: hidden; }
 .p-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 
 #btn-resume-course { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; text-align: center; }
+
+.m-streak { display:inline-block; margin:2px 0 10px; padding:6px 12px; border-radius:999px; background:rgba(251,146,60,.14); color:#fdba74; font-size:13px; font-weight:700; }
+.m-hero-next { opacity:.85; margin-top:2px; }
+.m-lstat { margin:8px 0 4px; }
+.m-p-end { position:absolute; inset:0; z-index:6; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:32px; background:rgba(8,10,20,.88); text-align:center; }
+.m-p-end h3 { margin:0 0 6px; font-size:20px; }
+.m-p-end .m-btn { width:100%; max-width:360px; }
+.m-p-end-ck { width:56px; height:56px; border-radius:50%; background:#22c55e; color:#fff; display:flex; align-items:center; justify-content:center; }
+.m-p-end-ck svg { width:30px; height:30px; }
+.p-toast { position:absolute; left:50%; bottom:22%; transform:translateX(-50%); z-index:7; padding:8px 16px; border-radius:999px; background:rgba(0,0,0,.75); color:#fff; font-size:14px; }
+#p-done.active { color:#22c55e; }
+
+.m-fr-text { display:block; min-width:0; flex:1; }
+.m-fr-text b { display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.m-fr-text small { display:block; opacity:.7; font-size:12px; margin-top:2px; }

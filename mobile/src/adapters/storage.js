@@ -74,6 +74,22 @@ export class MobileStorage {
     } catch {}
   }
 
+  touchDay() {
+    const d = new Date(); const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const days = (this.data.days ||= []);
+    if (days[days.length - 1] !== k && !days.includes(k)) { days.push(k); if (days.length > 400) days.splice(0, days.length - 400); }
+  }
+
+  getStreak() {
+    const set = new Set(this.data.days || []);
+    const fmt = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const d = new Date();
+    if (!set.has(fmt(d))) d.setDate(d.getDate() - 1); // ainda vale se hoje não estudou
+    let n = 0;
+    while (set.has(fmt(d))) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+
   setProgress(courseId, lessonId, patch) {
     const p = (this.data.progress[courseId] ||= {});
     const cur = p[lessonId] || {};
@@ -81,6 +97,7 @@ export class MobileStorage {
     p[lessonId] = { ...cur, ...patch, updated: now };
     this.data.last = { courseId, lessonId, updated: now };
     delete this.data.dismissed[courseId];
+    this.touchDay();
     this.save();
     return p[lessonId];
   }
