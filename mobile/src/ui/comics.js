@@ -200,7 +200,7 @@ export function openComics({ api, course, t, onClose }) {
           <span class="cr-cover f-${esc(c.format)}"><b>${esc(c.format.toUpperCase())}</b></span>
           <span class="cr-meta"><b>${esc(nice(c))}</b>
             <small>${c.size ? esc(fmtBytes(c.size)) : ''}${p ? `<span class="cr-pill">${esc(t('m.comics.stoppedAt', { n: p.page + 1 }))}</span>` : ''}</small></span>
-          <span class="m-fav cr-fav${ctx.favs && ctx.favs['m:' + course.id + ':' + c.id] ? ' on' : ''}" role="button" tabindex="0" data-fav="m:${esc(String(course.id))}:${esc(String(c.id))}" aria-label="${esc(t('m.fav.toggle'))}">${ICON.heart}</span>
+          <span class="m-fav cr-fav${ctx.favs && ctx.favs['m:' + course.id + ':' + c.id] ? ' on' : ''}" role="button" tabindex="0" data-fav="m:${esc(String(course.id))}:${esc(String(c.id))}" data-title="${esc(nice(c))}" aria-label="${esc(t('m.fav.toggle'))}">${ICON.heart}</span>
           <span class="cr-go">${ICON.chev}</span>
         </button>`;
       }).join('')}

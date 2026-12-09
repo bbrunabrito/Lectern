@@ -82,6 +82,7 @@ async function loadData() {
   state.hasTmdb = api.hasTmdb ? await api.hasTmdb() : false;
   state.favs = api.getFavorites ? await api.getFavorites() : {};
   state.favLessons = api.getFavoriteLessons ? await api.getFavoriteLessons() : [];
+  state.favComics = api.getFavoriteComics ? await api.getFavoriteComics() : [];
   state._visible = state._visible || [];
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
@@ -317,6 +318,7 @@ function shownVideos() { return shownCourses().filter((c) => c.kind !== 'comic')
 function shownComics() { return shownCourses().filter((c) => c.kind === 'comic'); }
 // Capas chegam pelo Service Worker. Logo após instalar/atualizar o app ele ainda não controla a página e
 // o 1º pedido falha: tenta de novo algumas vezes antes de desistir (aí fica o degradê com as iniciais).
+document.addEventListener('load', (e) => { const im = e.target; if (im instanceof HTMLImageElement && im.hasAttribute('data-cover')) im.classList.add('ok'); }, true);
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (!(img instanceof HTMLImageElement) || !img.hasAttribute('data-cover')) return;
@@ -367,7 +369,12 @@ document.addEventListener('click', (e) => {
   const key = b.dataset.fav;
   const on = !state.favs[key];
   if (on) state.favs[key] = 1; else delete state.favs[key];
-  Promise.resolve(api.setFavorite(key, on)).then(() => api.getFavoriteLessons && api.getFavoriteLessons()).then((fl) => { if (fl) state.favLessons = fl; });
+  Promise.resolve(api.setFavorite(key, on, b.dataset.title)).then(async () => {
+    if (api.getFavoriteLessons) state.favLessons = await api.getFavoriteLessons();
+    if (api.getFavoriteComics) state.favComics = await api.getFavoriteComics();
+    // na tela Início, a linha de favoritos acompanha na hora (mantendo a rolagem)
+    if (state.tab === 'home' && !state.activeCourse && !state.playerLesson && !document.body.classList.contains('cr-open')) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+  });
   document.querySelectorAll(`[data-fav="${CSS.escape(key)}"]`).forEach((x) => { x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
   window.dispatchEvent(new CustomEvent('lectern:fav', { detail: { key, on } }));
   // se a tela está filtrada por favoritos, o item que perdeu o coração sai da lista
@@ -439,6 +446,14 @@ function renderHome() {
         return `
           <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favLessons')}</h3></div>
           <div class="m-fav-list">${fl.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}"><span>${esc(l.title)}</span>${favBtn('l:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
+      })()}
+
+      ${(() => {
+        const fc = (state.favComics || []).filter((l) => isFav('m:' + l.courseId + ':' + l.id) && courses.some((c) => c.id === l.courseId));
+        if (!fc.length) return '';
+        return `
+          <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favComics')}</h3></div>
+          <div class="m-fav-list">${fc.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}"><span>${esc(l.title)}</span>${favBtn('m:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
       })()}
 
       ${(() => {

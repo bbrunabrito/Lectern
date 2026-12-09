@@ -64,7 +64,12 @@ export function createMobileApi() {
       }
       return out.sort((a, b) => b.at - a.at);
     },
-    setFavorite: async (key, on) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now() }; store.save(); return true; },
+    setFavorite: async (key, on, title) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now(), ...(title ? { t: String(title).slice(0, 160) } : {}) }; store.save(); return true; },
+    // quadrinhos favoritos (o título vai junto no favorito, para a tela Início)
+    getFavoriteComics: async () => Object.entries(store.data.favorites || {})
+      .filter(([k, v]) => v.on && k.startsWith('m:') && v.t)
+      .map(([k, v]) => { const [, cid, id] = k.split(':'); return { courseId: cid, id, title: v.t, at: v.at || 0 }; })
+      .sort((a, b) => b.at - a.at),
     getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
     setComicPage: async (courseId, itemId, page, pos) => {
       const all = (store.data.comics ||= {});

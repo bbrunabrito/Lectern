@@ -664,3 +664,6 @@ body.cr-open { overflow: hidden; }
 .m-cache-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #ffffff14; font-size: 13px; }
 .m-cache-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-cache-row small { opacity: .7; }
+
+/* capa só aparece depois de carregada: sem o ícone de imagem quebrada enquanto tenta de novo */
+img[data-cover]:not(.ok) { visibility: hidden; }
