@@ -1,8 +1,8 @@
 {
-  "versionCode": 5,
-  "versionName": "2.3",
+  "versionCode": 6,
+  "versionName": "2.4",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "Anotações em folha com marcação de momentos; detalhes de filmes e séries (sinopse, nota, gêneros, qualidade).",
+  "notes": "Telefone salvo no aparelho: não precisa digitar de novo no login.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",

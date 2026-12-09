@@ -230,7 +230,7 @@ function renderLogin() {
             <p class="m-muted">${t('m.login.apiHelp')}</p>
             <button id="l-guide" class="m-link" style="align-self:flex-start">${t('m.ob.guide')}</button>
           ` : state.loginKind === 'phone' ? `
-            <div class="m-phone"><input id="l-cc" class="m-input" type="tel" inputmode="tel" aria-label="${t('m.login.cc')}" value="${esc(localStorage.getItem('lectern-cc') || '+55')}"><input id="l-val" class="m-input" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="${t('m.login.phonePh')}"></div>
+            <div class="m-phone"><input id="l-cc" class="m-input" type="tel" inputmode="tel" aria-label="${t('m.login.cc')}" value="${esc(localStorage.getItem('lectern-cc') || '+55')}"><input id="l-val" class="m-input" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="${t('m.login.phonePh')}" value="${esc(localStorage.getItem('lectern-phone') || '')}"></div>
           ` : state.loginKind === 'code' ? `
             <input id="l-val" class="m-input" inputmode="numeric" autocomplete="one-time-code" placeholder="${t('m.login.codePh')}">
           ` : `
@@ -311,6 +311,7 @@ function renderLogin() {
         val = '+' + cc + d;
       }
       localStorage.setItem('lectern-cc', '+' + cc);
+      localStorage.setItem('lectern-phone', val.replace(/^\+/, '').slice(cc.length)); // lembra só neste aparelho
     }
     state.loginBusy = true;
     renderLogin();
