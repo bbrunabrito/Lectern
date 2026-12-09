@@ -18,6 +18,7 @@ function createDefaultData(d = {}) {
     favorites: d.favorites || {}, // {chave: {on, at}} — chave: c:<canal>, l:<canal>:<aula>, m:<canal>:<edição>
     pinned: d.pinned || {}, // {canal: [id de vídeos fixados]} — escondidos nas listas de filmes/séries
     comics: d.comics || {}, // {courseId: {itemId: {page, at}}} — última página lida de cada quadrinho
+    days: Array.isArray(d.days) ? d.days : [], // dias (AAAA-MM-DD) em que a pessoa estudou — alimenta "dias seguidos"
     last: d.last || null,
     settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) },
   };
