@@ -742,6 +742,93 @@ function lessonInfo(l) {
   l._i = { year: y ? Number(y[1]) : 0, lang, q };
   return l._i;
 }
+// ---------- Folha (bottom sheet) reutilizável: anotações e detalhes ----------
+function openSheet(html, onMount) {
+  closeSheet();
+  const back = document.createElement('div');
+  back.id = 'm-sheet'; back.className = 'm-sheet-back';
+  back.innerHTML = `<div class="m-sheet" role="dialog" aria-modal="true"><div class="m-sheet-grip"></div>${html}</div>`;
+  document.body.appendChild(back);
+  back.addEventListener('click', (e) => { if (e.target === back) closeSheet(); });
+  back.querySelector('[data-sheet-close]')?.addEventListener('click', closeSheet);
+  requestAnimationFrame(() => back.classList.add('open'));
+  onMount && onMount(back);
+  return back;
+}
+function closeSheet() { const el = document.getElementById('m-sheet'); if (el) { el._onClose && el._onClose(); el.remove(); return true; } return false; }
+
+const fmtSize = (b) => { b = Number(b) || 0; return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : b ? Math.round(b / 1e3) + ' KB' : ''; };
+const MOMENT_RE = /\[(\d{1,3}):([0-5]\d)\]/g;
+
+// Anotações da aula: salva sozinho; "Marcar momento" insere [mm:ss] e os momentos viram atalhos para o vídeo.
+async function openNotes(c, l, video) {
+  const cur = (await api.getNote(c.id, l.id)) || '';
+  openSheet(`
+    <div class="m-sheet-head"><div><h3>${t('m.notes.title')}</h3><small>${esc(l.title)}</small></div>
+      <span class="m-notes-state" id="nt-state">${t('m.notes.saved')}</span>
+      <button class="m-icon-btn" data-sheet-close aria-label="${t('m.back')}">${icons.close()}</button></div>
+    <div class="m-notes-tools"><button class="m-chip" id="nt-mark">${icons.note(16)} ${t('m.notes.mark')}${video ? ' · ' + fmtTime(video.currentTime) : ''}</button></div>
+    <div class="m-moments" id="nt-moments"></div>
+    <textarea id="nt-text" class="m-notes-text" placeholder="${esc(t('m.notes.hint'))}">${esc(cur)}</textarea>
+  `, (el) => {
+    const ta = el.querySelector('#nt-text'), st = el.querySelector('#nt-state'), mo = el.querySelector('#nt-moments');
+    let tm = null;
+    const paintMoments = () => {
+      const seen = [...ta.value.matchAll(MOMENT_RE)].map((m) => Number(m[1]) * 60 + Number(m[2]));
+      const uniq = [...new Set(seen)].sort((a, b) => a - b);
+      mo.innerHTML = uniq.length ? uniq.map((x) => `<button class="m-moment" data-t="${x}">▶ ${fmtTime(x)}</button>`).join('') : '';
+      mo.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { if (video) { video.currentTime = Number(b.dataset.t); video.play().catch(() => {}); closeSheet(); } }; });
+    };
+    const save = async () => { await api.setNote(c.id, l.id, ta.value); st.textContent = t('m.notes.saved'); };
+    ta.oninput = () => { st.textContent = t('m.notes.saving'); clearTimeout(tm); tm = setTimeout(save, 600); paintMoments(); };
+    el.querySelector('#nt-mark').onclick = () => {
+      const stamp = `[${fmtTime(video ? video.currentTime : 0)}] `;
+      const pos = ta.selectionStart ?? ta.value.length;
+      const pre = ta.value.slice(0, pos), post = ta.value.slice(pos);
+      ta.value = pre + (pre && !pre.endsWith('\n') ? '\n' : '') + stamp + post;
+      ta.focus(); ta.oninput();
+    };
+    el._onClose = () => { clearTimeout(tm); save(); };
+    paintMoments();
+  });
+}
+
+// Detalhes do título (sinopse, nota, gêneros, tamanho...): usa o TMDB quando disponível.
+async function openInfo(c, l) {
+  const ti = state.hasTmdb ? tmdbInfo(l, lessonInfo(l).year) : null;
+  const inf = lessonInfo(l);
+  const p = (state.progress[c.id] || {})[l.id] || {};
+  const pct = p.dur ? Math.min(100, Math.round((p.pos / p.dur) * 100)) : 0;
+  const note = (await api.getNote(c.id, l.id).catch(() => '')) || '';
+  const rows = [
+    [t('m.info.year'), ti && ti.y ? ti.y : (inf.year || '')],
+    [t('m.info.rating'), ti && ti.r ? '★ ' + ti.r : ''],
+    [t('m.info.genres'), ti && ti.g && ti.g.length ? ti.g.join(', ') : ''],
+    [t('m.info.duration'), l.duration ? fmtLong ? fmtLong(l.duration) : fmtTime(l.duration) : ''],
+    [t('m.info.quality'), inf.q ? (inf.q === '4k' ? '4K' : inf.q === 'sd' ? 'SD' : inf.q + 'p') : ''],
+    [t('m.info.audio'), inf.lang ? t('m.info.' + inf.lang) : ''],
+    [t('m.info.size'), fmtSize(l.size)],
+    [t('m.info.section'), l.section || ''],
+    [t('m.info.progress'), p.done ? t('m.info.watched') : pct ? pct + '%' : ''],
+  ].filter(([, v]) => v);
+  const cta = p.done ? t('m.info.replay') : p.pos > 5 ? t('m.info.resume', { time: fmtTime(p.pos) }) : t('m.info.watch');
+  openSheet(`
+    <div class="m-info-top">
+      <div class="m-info-poster">${ti && ti.p ? `<img src="https://image.tmdb.org/t/p/w342${ti.p}" alt="">` : icons.play(34)}</div>
+      <div class="m-info-main"><h3>${esc(l.title)}</h3>
+        <div class="m-info-chips">${ti && ti.r ? `<span class="m-chip-s star">★ ${ti.r}</span>` : ''}${(ti && ti.y) || inf.year ? `<span class="m-chip-s">${ti && ti.y ? ti.y : inf.year}</span>` : ''}${inf.q ? `<span class="m-chip-s">${inf.q === '4k' ? '4K' : inf.q === 'sd' ? 'SD' : inf.q + 'p'}</span>` : ''}${l.duration ? `<span class="m-chip-s">${fmtTime(l.duration)}</span>` : ''}</div>
+      </div>
+      <button class="m-icon-btn" data-sheet-close aria-label="${t('m.back')}">${icons.close()}</button>
+    </div>
+    <button class="m-btn" id="inf-play">${icons.play(18)} ${cta}</button>
+    <div class="m-info-sec"><h4>${t('m.info.synopsis')}</h4><p>${ti && ti.o ? esc(ti.o) : `<span class="m-muted">${t('m.info.noSyn')}</span>`}</p></div>
+    ${rows.length ? `<dl class="m-info-grid">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+    ${note ? `<div class="m-info-sec"><h4>${t('m.info.notes')}</h4><p class="m-info-note">${esc(note)}</p></div>` : ''}
+  `, (el) => {
+    el.querySelector('#inf-play').onclick = () => { closeSheet(); state.playerLesson = l; render(); };
+  });
+}
+
 function renderCourseDetail() {
   const c = state.activeCourse;
   const sections = [...new Set(state.lessons.map((l) => l.section).filter(Boolean))];
@@ -837,6 +924,7 @@ function renderCourseDetail() {
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
                   </div>
                 </div>
+                <button class="m-icon-btn m-info-btn" data-info-lesson="${l.id}" aria-label="${t('m.info.open')}">${icons.info()}</button>
                 ${favBtn('l:' + c.id + ':' + l.id)}
               </div>
             `;
@@ -1073,12 +1161,7 @@ function renderPlayer() {
     e.currentTarget.classList.toggle('active', fill);
   };
 
-  document.getElementById('p-notes').onclick = async (e) => {
-    e.stopPropagation();
-    const cur = await api.getNote(c.id, l.id);
-    const text = prompt(t('m.player.notePh'), cur || '');
-    if (text !== null) await api.setNote(c.id, l.id, text);
-  };
+  document.getElementById('p-notes').onclick = (e) => { e.stopPropagation(); openNotes(c, l, video); };
 
   if (next) {
     document.getElementById('p-next').onclick = (e) => {
@@ -1356,8 +1439,12 @@ function bindCourseDetail() {
       render();
     };
   });
+  document.querySelectorAll('[data-info-lesson]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); const l = state.lessons.find((x) => x.id === Number(el.dataset.infoLesson)); if (l) openInfo(state.activeCourse, l); };
+  });
   document.querySelectorAll('[data-play-lesson]').forEach((el) => {
-    el.onclick = () => {
+    el.onclick = (e) => {
+      if (e.target.closest('[data-info-lesson]')) return;
       const id = Number(el.dataset.playLesson);
       const l = state.lessons.find((x) => x.id === id);
       if (l) { state.playerLesson = l; render(); }
@@ -1371,6 +1458,7 @@ function bindCourseDetail() {
 // Botão voltar do Android: fecha a camada de cima (player, leitor, curso) e só sai do app na tela inicial.
 function goBack() {
   const q = (s) => document.querySelector(s);
+  if (closeSheet()) return true;
   const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
   if (press('#p-back') || press('#cr-close') || press('#cr-back')) return true;
   if (state.onboard > 0 && press('#ob-back')) return true;
