@@ -171,21 +171,25 @@ api.onEvent(async (ev) => {
 });
 
 // Boas-vindas para quem abre o app pela primeira vez: 3 telas curtas antes do login.
+const heroFeatures = () => [['video', 'm.hero.f1', 'm.hero.f1d'], ['reading', 'm.hero.f2', 'm.hero.f2d'], ['spark', 'm.hero.f3', 'm.hero.f3d']]
+  .map(([ic, ti, de]) => `<li><span class="m-feat-ic">${icons[ic](20)}</span><span><b>${t(ti)}</b><small>${t(de)}</small></span></li>`).join('');
+const heroBlock = () => `<div class="m-hero-brand"><div class="m-login-mark big">${icons.play(36)}</div><div class="m-login-name">Lectern</div><p class="m-hero-tag">${t('m.hero.tag')}</p></div>`;
+
 function renderOnboard() {
   const n = state.onboard;
   const last = n === 2;
-  const body = n === 0 ? `<p class="m-login-sub">${t('m.ob.1.d')}</p>`
-    : n === 1 ? `<p class="m-login-sub">${t('m.ob.2.d')}</p>`
-    : `<p class="m-login-sub">${t('m.ob.3.d')}</p>
+  const body = n === 0 ? `<ul class="m-feats">${heroFeatures()}</ul>`
+    : n === 1 ? `<div class="m-ob-ic">${icons.shield(34)}</div><ul class="m-checks"><li>${t('m.ob.2.p1')}</li><li>${t('m.ob.2.p2')}</li><li>${t('m.ob.2.p3')}</li></ul>`
+    : `<div class="m-ob-ic">${icons.key(34)}</div><p class="m-login-sub">${t('m.ob.3.d')}</p>
        <ol class="m-ob-steps"><li>${t('m.ob.3.s1')}</li><li>${t('m.ob.3.s2')}</li><li>${t('m.ob.3.s3')}</li></ol>
        <a class="m-btn secondary" href="https://my.telegram.org" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">${t('m.ob.3.open')}</a>
        <p class="m-muted">${t('m.ob.3.note')}</p>`;
   root.innerHTML = `
     <div class="m-app no-tabs m-page m-login">
-      <div class="m-login-brand"><div class="m-login-mark">${icons.play(30)}</div><div class="m-login-name">Lectern</div></div>
+      ${n === 0 ? heroBlock() : `<div class="m-login-brand"><div class="m-login-mark">${icons.play(30)}</div><div class="m-login-name">Lectern</div></div>`}
       <div class="m-steps">${[0, 1, 2].map((i) => `<div class="m-step ${n >= i ? 'active' : ''}"></div>`).join('')}</div>
       <div class="m-login-card">
-        <h1 class="m-login-title">${t('m.ob.' + (n + 1) + '.t')}</h1>
+        <h1 class="m-login-title">${n === 0 ? t('m.ob.1.t') : t('m.ob.' + (n + 1) + '.t')}</h1>
         <div class="m-stack">${body}
           <button id="ob-next" class="m-btn">${t(last ? 'm.ob.start' : 'm.ob.next')}</button>
           ${n > 0 ? `<button id="ob-back" class="m-link" style="align-self:center">${t('m.ob.back')}</button>` : `<button id="ob-skip" class="m-link" style="align-self:center">${t('m.ob.skip')}</button>`}
@@ -204,10 +208,10 @@ function renderLogin() {
   const sub = step === 0 ? t('m.login.accSub') : step === 1 ? t('m.login.apiSub') : state.loginKind === 'phone' ? t('m.login.phoneSub') : state.loginKind === 'code' ? t('m.login.codeSub') : (state.loginHint || t('m.login.pwSub'));
   root.innerHTML = `
     <div class="m-app no-tabs m-page m-login">
-      <div class="m-login-brand">
+      ${step === 0 ? heroBlock() : `<div class="m-login-brand">
         <div class="m-login-mark">${icons.play(30)}</div>
         <div class="m-login-name">Lectern</div>
-      </div>
+      </div>`}
       ${step >= 1 ? `<div class="m-steps">
         <div class="m-step ${step >= 1 ? 'active' : ''}"></div>
         <div class="m-step ${step >= 2 ? 'active' : ''}"></div>
@@ -226,7 +230,7 @@ function renderLogin() {
             <p class="m-muted">${t('m.login.apiHelp')}</p>
             <button id="l-guide" class="m-link" style="align-self:flex-start">${t('m.ob.guide')}</button>
           ` : state.loginKind === 'phone' ? `
-            <input id="l-val" class="m-input" type="tel" autocomplete="tel" placeholder="${t('m.login.phonePh')}">
+            <div class="m-phone"><input id="l-cc" class="m-input" type="tel" inputmode="tel" aria-label="${t('m.login.cc')}" value="${esc(localStorage.getItem('lectern-cc') || '+55')}"><input id="l-val" class="m-input" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="${t('m.login.phonePh')}"></div>
           ` : state.loginKind === 'code' ? `
             <input id="l-val" class="m-input" inputmode="numeric" autocomplete="one-time-code" placeholder="${t('m.login.codePh')}">
           ` : `
@@ -276,6 +280,7 @@ function renderLogin() {
     }
   };
 
+  if (step >= 2) document.getElementById('l-val')?.focus();
   document.getElementById('l-guide')?.addEventListener('click', () => { state._fromGuide = true; state.onboard = 2; renderOnboard(); });
   document.getElementById('l-skip')?.addEventListener('click', () => { state.loginStep = 1; state.loginErr = ''; renderLogin(); });
   document.getElementById('l-create')?.addEventListener('click', () => accountAuth(true));
@@ -294,8 +299,19 @@ function renderLogin() {
       api.login();
       return;
     }
-    const val = document.getElementById('l-val').value.trim();
+    let val = document.getElementById('l-val').value.trim();
     if (!val) return;
+    if (state.loginKind === 'phone') {
+      // o código do país já vem preenchido (+55): a pessoa digita só DDD + número
+      const cc = (document.getElementById('l-cc')?.value || '').replace(/\D/g, '') || '55';
+      if (val.startsWith('+')) val = '+' + val.replace(/\D/g, '');
+      else {
+        let d = val.replace(/\D/g, '').replace(/^0+/, '');
+        if (d.startsWith(cc) && d.length > 11) d = d.slice(cc.length); // já digitou o código junto
+        val = '+' + cc + d;
+      }
+      localStorage.setItem('lectern-cc', '+' + cc);
+    }
     state.loginBusy = true;
     renderLogin();
     await api.submit(state.loginKind, val);
@@ -1358,6 +1374,8 @@ function goBack() {
   const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
   if (press('#p-back') || press('#cr-close') || press('#cr-back')) return true;
   if (state.onboard > 0 && press('#ob-back')) return true;
+  if (q('#l-btn') && state.loginStep === 1) { state.loginStep = 0; state.loginErr = ''; renderLogin(); return true; } // login: chaves → conta
+  if (q('#l-btn') && state.loginStep >= 2 && !state.loginBusy) return true; // já pedindo telefone/código: não sai do app por engano
   if (state.activeCourse && press('#btn-back-course')) return true;
   if (state.tab && state.tab !== 'home' && press('[data-tab="home"]')) return true;
   return false;
