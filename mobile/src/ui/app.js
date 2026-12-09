@@ -5,6 +5,7 @@ import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { App as CapApp } from '@capacitor/app';
 
 // Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
 const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
@@ -1350,5 +1351,17 @@ function bindCourseDetail() {
     el.onclick = () => api.download(state.activeCourse.id, Number(el.dataset.dlId), el.dataset.dlName);
   });
 }
+
+// Botão voltar do Android: fecha a camada de cima (player, leitor, curso) e só sai do app na tela inicial.
+function goBack() {
+  const q = (s) => document.querySelector(s);
+  const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
+  if (press('#p-back') || press('#cr-close') || press('#cr-back')) return true;
+  if (state.onboard > 0 && press('#ob-back')) return true;
+  if (state.activeCourse && press('#btn-back-course')) return true;
+  if (state.tab && state.tab !== 'home' && press('[data-tab="home"]')) return true;
+  return false;
+}
+try { CapApp.addListener('backButton', () => { if (!goBack()) CapApp.exitApp(); }); } catch {}
 
 boot();
