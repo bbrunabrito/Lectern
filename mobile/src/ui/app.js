@@ -616,7 +616,7 @@ function renderAccount() {
           </div>
           <span class="m-badge ok">${t('m.account.telegramOk')}</span>
         </div>
-        <button id="btn-logout-tg" class="m-btn secondary" style="margin-top:14px">${t('m.settings.logoutTg')}</button>
+        <button id="btn-logout-tg" class="m-btn danger" style="margin-top:14px">${t('m.settings.logoutTg')}</button>
       </div>
 
       <div class="m-sec-label">${t('m.account.syncTitle')}</div>
@@ -632,7 +632,7 @@ function renderAccount() {
           <div id="sync-msg" class="m-muted" style="margin:0 0 10px"></div>
           <div class="m-btn-row">
             <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
-            <button id="btn-sync-out" class="m-btn secondary">${t('m.account.signOut')}</button>
+            <button id="btn-sync-out" class="m-btn danger">${t('m.account.signOut')}</button>
           </div>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
@@ -729,12 +729,15 @@ function renderCourseDetail() {
       <div class="m-detail-hero" data-course="${esc(String(c.id))}">
         <button class="m-back-btn" id="btn-back-course" aria-label="${t('m.back')}">${icons.back()}</button>
         ${coverInner(c)}
+        ${favBtn('c:' + c.id)}
       </div>
       <div class="m-page">
         <h1 class="m-detail-title">${esc(c.title)}</h1>
         <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct })}`}</p>
-        <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}" style="margin-top:10px">
-        <div class="m-chips" style="margin-top:8px"><button class="m-chip ${state.lessonFav ? 'active' : ''}" id="l-favs">♥ ${t('m.fav.only')}</button></div>
+        <div class="m-searchrow">
+          <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
+          <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
+        </div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -816,11 +819,12 @@ function renderPlayer() {
           <button class="m-icon-btn" id="p-back">${icons.back()}</button>
           <div style="flex:1;min-width:0">
             <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.title)}</div>
-            <div class="m-muted">${esc(c.title)}</div>
+            <div class="m-muted p-sub">${esc(c.title)}</div>
           </div>
+          <button class="m-icon-btn" id="p-fit" aria-label="${t('m.player.fill')}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
           <button class="m-icon-btn" id="p-rotate" aria-label="${t('m.player.rotate')}">${icons.rotate()}</button>
           <button class="m-icon-btn" id="p-notes">${icons.note()}</button>
-          <button class="m-chip active" id="p-rate">1x</button>
+          <button class="m-chip" id="p-rate">1x</button>
         </div>
         <div class="m-player-center">
           <button class="m-icon-btn" id="p-rew">${icons.rew10()}</button>
@@ -929,7 +933,28 @@ function renderPlayer() {
       renderPlayer();
     }
   };
-  video.onclick = () => { if (ui.classList.contains('hidden')) showUi(); else ui.classList.add('hidden'); };
+  // toque duplo nas laterais: volta/avança 10 s (com aviso na tela); no centro mostra/esconde os controles
+  let lastTap = 0, lastSide = 0;
+  const hint = (side) => {
+    let h = document.getElementById('p-hint');
+    if (!h) { h = document.createElement('div'); h.id = 'p-hint'; document.querySelector('.m-player').appendChild(h); }
+    h.className = 'p-hint ' + (side < 0 ? 'left' : 'right');
+    h.textContent = (side < 0 ? '« 10 s' : '10 s »');
+    h.classList.remove('go'); void h.offsetWidth; h.classList.add('go');
+  };
+  video.onclick = (e) => {
+    const w = video.clientWidth, x = e.clientX - video.getBoundingClientRect().left;
+    const side = x < w * 0.33 ? -1 : x > w * 0.67 ? 1 : 0;
+    const now = Date.now();
+    if (side && now - lastTap < 320 && side === lastSide) {
+      lastTap = 0;
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + side * 10));
+      hint(side);
+      return;
+    }
+    lastTap = now; lastSide = side;
+    if (ui.classList.contains('hidden')) showUi(); else ui.classList.add('hidden');
+  };
 
   playBtn.onclick = (e) => {
     e.stopPropagation();
@@ -940,13 +965,26 @@ function renderPlayer() {
   document.getElementById('p-fwd').onclick = (e) => { e.stopPropagation(); video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); };
   seek.oninput = () => { if (video.duration) video.currentTime = (seek.value / 100) * video.duration; };
 
-  const rates = [1, 1.25, 1.5, 2];
-  let rIdx = 0;
-  document.getElementById('p-rate').onclick = (e) => {
+  // velocidade: lembrada entre aulas
+  const rates = [0.75, 1, 1.25, 1.5, 2];
+  let rIdx = Math.max(0, rates.indexOf(Number(localStorage.getItem('lectern-rate')) || 1));
+  const rateBtn = document.getElementById('p-rate');
+  const applyRate = () => { video.playbackRate = rates[rIdx]; rateBtn.textContent = `${rates[rIdx]}x`; rateBtn.classList.toggle('active', rates[rIdx] !== 1); };
+  video.addEventListener('loadedmetadata', applyRate);
+  video.addEventListener('playing', applyRate);
+  applyRate();
+  rateBtn.onclick = (e) => {
     e.stopPropagation();
     rIdx = (rIdx + 1) % rates.length;
-    video.playbackRate = rates[rIdx];
-    e.currentTarget.textContent = `${rates[rIdx]}x`;
+    localStorage.setItem('lectern-rate', String(rates[rIdx]));
+    applyRate();
+  };
+  // ajustar à tela / preencher a tela (corta as bordas)
+  document.getElementById('p-fit').onclick = (e) => {
+    e.stopPropagation();
+    const fill = video.style.objectFit !== 'cover';
+    video.style.objectFit = fill ? 'cover' : 'contain';
+    e.currentTarget.classList.toggle('active', fill);
   };
 
   document.getElementById('p-notes').onclick = async (e) => {
@@ -1139,6 +1177,7 @@ function bindMainEvents() {
     render();
   });
   document.getElementById('btn-sync-out')?.addEventListener('click', async () => {
+    if (!confirm(t('m.confirm.logoutSync'))) return;
     await api.syncSignOut();
     state.sync = {};
     render();
@@ -1187,6 +1226,7 @@ function bindMainEvents() {
     if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
   });
   document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
+    if (!confirm(t('m.confirm.logoutTg'))) return;
     await api.logout();
     state.courses = [];
     state.loginStep = 2;

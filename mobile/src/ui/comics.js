@@ -307,7 +307,7 @@ export function openComics({ api, course, t, onClose }) {
   async function startReader(idx) {
     const c = ctx.comics[idx];
     const saved = ctx.progress[String(c.id)];
-    ctx.reader = { idx, cur: saved ? saved.page : 0, restorePos: saved && saved.pos > 0 ? saved.pos : null, pos: saved && saved.pos > 0 ? saved.pos : 0, src: null, ui: true, fit: 'width', zoom: 1, invert: c.format === 'pdf' && prefs.theme === 'dark', loading: true };
+    ctx.reader = { idx, cur: saved ? saved.page : 0, restorePos: saved && saved.pos > 0 ? saved.pos : null, pos: saved && saved.pos > 0 ? saved.pos : 0, src: null, ui: true, fit: 'width', zoom: 1, z: { s: 1, x: 0, y: 0 }, invert: c.format === 'pdf' && prefs.theme === 'dark', loading: true };
     renderReader();
     try {
       const src = await openIssue(api, course, c, (rec, tot) => { const pct = tot ? Math.floor((rec / tot) * 100) : 0; ctx.reader.pct = pct; const el = document.getElementById('cr-pct'); if (el) el.textContent = pct ? ' ' + pct + '%' : ''; });
@@ -353,6 +353,7 @@ export function openComics({ api, course, t, onClose }) {
     root.querySelector('#cr-count').textContent = countText(r.cur);
     const slider = root.querySelector('#cr-slider');
     if (slider) slider.value = String(r.cur);
+    if (r.z) { r.z.s = 1; r.z.x = 0; r.z.y = 0; applyZ(); }
     stage.scrollTop = 0;
     stage.classList.add('is-busy');
     try {
@@ -376,6 +377,37 @@ export function openComics({ api, course, t, onClose }) {
     if (dir > 0 && stage.scrollTop >= max - 4) goPage(r.cur + 1);
     else if (dir < 0 && stage.scrollTop <= 4) { r.toBottom = true; goPage(r.cur - 1); }
     else stage.scrollBy({ top: dir * stage.clientHeight * 0.88, behavior: 'smooth' });
+  }
+
+  // ---- zoom de página (imagens): pinça, toque duplo e arrastar; o PDF tem o próprio botão de zoom ----
+  const ZMAX = 4;
+  function applyZ() {
+    const r = ctx.reader, page = root.querySelector('#cr-page'), rd = root.querySelector('.cr-reader');
+    if (!r || !page || !r.z) return;
+    page.style.transformOrigin = '0 0';
+    page.style.transform = r.z.s > 1 ? `translate(${r.z.x}px, ${r.z.y}px) scale(${r.z.s})` : '';
+    if (rd) rd.classList.toggle('pz', r.z.s > 1);
+  }
+  // a base do conteúdo (sem a transformação) e os limites para não arrastar além das bordas
+  function clampZ() {
+    const r = ctx.reader, stage = root.querySelector('#cr-stage'), page = root.querySelector('#cr-page');
+    const z = r.z, sr = stage.getBoundingClientRect(), pr = page.getBoundingClientRect();
+    const baseL = pr.left - z.x - sr.left, baseT = pr.top - z.y - sr.top;
+    const W = page.offsetWidth * z.s, H = page.offsetHeight * z.s;
+    const lim = (base, size, view, v) => { const lo = view - size - base, hi = -base; return lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)); };
+    z.x = lim(baseL, W, stage.clientWidth, z.x);
+    z.y = lim(baseT, H, stage.clientHeight, z.y);
+  }
+  // muda a escala mantendo o ponto (cx, cy) da tela parado
+  function zoomAt(cx, cy, s2) {
+    const r = ctx.reader, stage = root.querySelector('#cr-stage'), page = root.querySelector('#cr-page');
+    const z = r.z, sr = stage.getBoundingClientRect(), pr = page.getBoundingClientRect();
+    const px = (cx - pr.left) / z.s, py = (cy - pr.top) / z.s; // ponto no conteúdo
+    const baseL = pr.left - z.x, baseT = pr.top - z.y;
+    z.s = Math.max(1, Math.min(ZMAX, s2));
+    z.x = cx - px * z.s - baseL; z.y = cy - py * z.s - baseT;
+    if (z.s <= 1.02) { z.s = 1; z.x = 0; z.y = 0; } else clampZ();
+    applyZ();
   }
 
   function applyReaderLook() {
@@ -402,6 +434,7 @@ export function openComics({ api, course, t, onClose }) {
           <div class="cr-title">${esc(c.title || c.fileName)}</div>
           ${hasSrc && r.src.text ? `<button class="cr-btn" id="cr-aa" aria-label="${esc(t('m.reader.look'))}">${ICON.aa}</button>` : ''}
           ${hasSrc && r.src.pdf ? `<button class="cr-btn" id="cr-invert" aria-label="${esc(t('m.reader.invert'))}">${ICON.invert}</button><button class="cr-btn" id="cr-zoom" aria-label="${esc(t('m.reader.zoom'))}">${ICON.zoom}</button>` : ''}
+          ${hasSrc && !r.src.text && !r.src.pdf ? `<button class="cr-btn" id="cr-zoomi" aria-label="${esc(t('m.reader.zoom'))}">${ICON.zoom}</button>` : ''}
           ${hasSrc && !r.src.text ? `<button class="cr-btn" id="cr-fit" aria-label="${esc(t('m.comics.fit'))}">${ICON.fit}</button>` : ''}
         </div>
         ${hasSrc && r.src.text ? `<div id="cr-panel" class="cr-panel cr-ui">
@@ -426,6 +459,8 @@ export function openComics({ api, course, t, onClose }) {
     };
     const zoomBtn = root.querySelector('#cr-zoom');
     if (zoomBtn) zoomBtn.onclick = (e) => { e.stopPropagation(); r.zoom = ZOOMS[(ZOOMS.indexOf(r.zoom) + 1) % ZOOMS.length]; r.restorePos = r.pos; applyReaderLook(); drawPage(); };
+    const zoomI = root.querySelector('#cr-zoomi');
+    if (zoomI) zoomI.onclick = (e) => { e.stopPropagation(); const st = root.querySelector('#cr-stage'); const b = st.getBoundingClientRect(); zoomAt(b.left + b.width / 2, b.top + b.height / 2, r.z.s < 1.5 ? 2 : r.z.s < 2.5 ? 3 : 1); };
     const invBtn = root.querySelector('#cr-invert');
     if (invBtn) invBtn.onclick = (e) => { e.stopPropagation(); r.invert = !r.invert; applyReaderLook(); };
     const aaBtn = root.querySelector('#cr-aa');
@@ -453,21 +488,53 @@ export function openComics({ api, course, t, onClose }) {
 
     // toque: terço esquerdo volta, terço direito avança, centro mostra/esconde os controles; arrastar de lado troca de página
     const stage = root.querySelector('#cr-stage');
-    let sx = 0, sy = 0, st = 0, moved = false;
-    stage.addEventListener('touchstart', (e) => { const p = e.touches[0]; sx = p.clientX; sy = p.clientY; st = Date.now(); moved = e.touches.length > 1; }, { passive: true });
-    stage.addEventListener('touchmove', (e) => { if (e.touches.length > 1) moved = true; }, { passive: true });
+    let sx = 0, sy = 0, st = 0, moved = false, lastTap = 0, lastTapX = 0, tapT = null;
+    let pinch = null, pan = null;
+    const canZoom = !r.src.text && !r.src.pdf;
+    const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const toggleUi = () => { r.ui = !r.ui; root.querySelector('.cr-reader').classList.toggle('show-ui', r.ui); };
+    stage.addEventListener('touchstart', (e) => {
+      const p = e.touches[0]; sx = p.clientX; sy = p.clientY; st = Date.now(); moved = e.touches.length > 1;
+      if (canZoom && e.touches.length === 2) { pinch = { d: dist(e.touches[0], e.touches[1]), s: r.z.s }; pan = null; }
+      else if (canZoom && r.z.s > 1) pan = { x: p.clientX, y: p.clientY, tx: r.z.x, ty: r.z.y };
+    }, { passive: true });
+    stage.addEventListener('touchmove', (e) => {
+      if (e.touches.length > 1) moved = true;
+      if (!canZoom) return;
+      if (pinch && e.touches.length === 2) {
+        const a = e.touches[0], b = e.touches[1];
+        zoomAt((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2, pinch.s * dist(a, b) / pinch.d);
+      } else if (pan && r.z.s > 1 && e.touches.length === 1) {
+        const p = e.touches[0];
+        if (Math.abs(p.clientX - pan.x) > 4 || Math.abs(p.clientY - pan.y) > 4) moved = true;
+        r.z.x = pan.tx + p.clientX - pan.x; r.z.y = pan.ty + p.clientY - pan.y;
+        clampZ(); applyZ();
+        e.preventDefault();
+      }
+    }, { passive: false });
     stage.addEventListener('touchend', (e) => {
+      if (e.touches.length < 2) pinch = null;
+      if (e.touches.length === 1 && canZoom && r.z.s > 1) { const p = e.touches[0]; pan = { x: p.clientX, y: p.clientY, tx: r.z.x, ty: r.z.y }; }
+      if (e.touches.length === 0) pan = null;
       if (moved || !e.changedTouches.length) return;
       const p = e.changedTouches[0];
       const dx = p.clientX - sx, dy = p.clientY - sy;
-      if (!r.src.text && r.zoom <= 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { goPage(r.cur + (dx < 0 ? 1 : -1)); return; }
+      if (!r.src.text && r.zoom <= 1 && r.z.s <= 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { goPage(r.cur + (dx < 0 ? 1 : -1)); return; }
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && Date.now() - st < 350) {
         const w = stage.clientWidth;
         root.querySelector('#cr-panel')?.classList.remove('open');
         const go = (d) => (r.src.text ? pageScroll(d) : goPage(r.cur + d));
-        if (p.clientX < w * 0.28) go(-1);
-        else if (p.clientX > w * 0.72) go(1);
-        else { r.ui = !r.ui; root.querySelector('.cr-reader').classList.toggle('show-ui', r.ui); }
+        const side = p.clientX < w * 0.28 ? -1 : p.clientX > w * 0.72 ? 1 : 0;
+        if (canZoom && (!side || r.z.s > 1)) {
+          // toque duplo (no centro, ou com zoom ligado): liga/desliga o zoom no ponto tocado
+          const now = Date.now();
+          if (tapT && now - lastTap < 300 && Math.abs(p.clientX - lastTapX) < 40) { clearTimeout(tapT); tapT = null; lastTap = 0; zoomAt(p.clientX, p.clientY, r.z.s > 1 ? 1 : 2.5); return; }
+          lastTap = now; lastTapX = p.clientX;
+          clearTimeout(tapT);
+          tapT = setTimeout(() => { tapT = null; if (!side) toggleUi(); }, 280);
+          return;
+        }
+        if (side) go(side); else toggleUi();
       }
     }, { passive: true });
     stage.addEventListener('click', (e) => { // mouse / emulação (sem touch)

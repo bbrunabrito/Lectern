@@ -667,3 +667,28 @@ body.cr-open { overflow: hidden; }
 
 /* capa só aparece depois de carregada: sem o ícone de imagem quebrada enquanto tenta de novo */
 img[data-cover]:not(.ok) { visibility: hidden; }
+
+/* zoom de página por gesto: com zoom ligado a rolagem nativa sai de cena e o arrasto move a página */
+.cr-reader.pz .cr-stage { overflow: hidden; touch-action: none; }
+.cr-page { will-change: transform; }
+
+/* ---- revisão de design ---- */
+.m-detail-hero { height: 190px; }
+.m-detail-hero .m-fav { position: absolute; top: calc(12px + var(--safe-top)); right: 12px; width: 44px; height: 44px; z-index: 2; }
+.m-searchrow { display: flex; gap: 8px; margin-top: 10px; }
+.m-searchrow .m-input { flex: 1; min-width: 0; }
+.m-sq-btn { flex: 0 0 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; }
+.m-sq-btn svg { fill: transparent; }
+.m-sq-btn.active { color: #ff5d7a; border-color: rgba(255, 93, 122, 0.5); background: rgba(255, 93, 122, 0.12); }
+.m-sq-btn.active svg { fill: currentColor; }
+.m-seg button { white-space: nowrap; font-size: 13px; padding: 0 4px; }
+.m-chip { white-space: nowrap; }
+#p-fit.active { color: var(--accent); }
+.p-hint { position: absolute; top: 50%; z-index: 6; transform: translateY(-50%); padding: 14px 18px; border-radius: 40px; background: rgba(0, 0, 0, 0.55); color: #fff; font-weight: 700; font-size: 15px; pointer-events: none; opacity: 0; }
+.p-hint.left { left: 12%; } .p-hint.right { right: 12%; }
+.p-hint.go { animation: p-hint-go 0.7s ease-out; }
+@keyframes p-hint-go { 0% { opacity: 0; transform: translateY(-50%) scale(0.85); } 20% { opacity: 1; transform: translateY(-50%) scale(1); } 100% { opacity: 0; } }
+
+.m-player-top { gap: 6px; }
+.m-player-top .m-icon-btn { flex: 0 0 auto; }
+.p-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
