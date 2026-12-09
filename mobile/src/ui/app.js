@@ -1,5 +1,5 @@
 import { mt } from './i18n-mobile.js';
-import { tmdbInfo, tmdbGenres, enrich } from './tmdb.js';
+import { tmdbInfo, tmdbGenres, enrich, showName, loadTv } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
@@ -796,7 +796,12 @@ async function openNotes(c, l, video) {
 
 // Detalhes do título (sinopse, nota, gêneros, tamanho...): usa o TMDB quando disponível.
 async function openInfo(c, l) {
-  const ti = state.hasTmdb ? tmdbInfo(l, lessonInfo(l).year) : null;
+  const isFilm = c.kind === 'movie' || c.kind === 'video';
+  let ti = null;
+  if (state.hasTmdb) {
+    if (isFilm) ti = tmdbInfo(l, lessonInfo(l).year);
+    else ti = await Promise.race([loadTv(api, showName(c.title)).catch(() => 0), new Promise((r) => setTimeout(() => r(0), 4000))]) || null; // série: dados da série inteira
+  }
   const inf = lessonInfo(l);
   const p = (state.progress[c.id] || {})[l.id] || {};
   const pct = p.dur ? Math.min(100, Math.round((p.pos / p.dur) * 100)) : 0;
@@ -816,7 +821,7 @@ async function openInfo(c, l) {
   openSheet(`
     <div class="m-info-top">
       <div class="m-info-poster">${ti && ti.p ? `<img src="https://image.tmdb.org/t/p/w342${ti.p}" alt="">` : icons.play(34)}</div>
-      <div class="m-info-main"><h3>${esc(l.title)}</h3>
+      <div class="m-info-main"><h3>${esc(l.title)}</h3>${!isFilm && ti ? `<div class="m-muted">${esc(ti.n || c.title)}</div>` : ''}
         <div class="m-info-chips">${ti && ti.r ? `<span class="m-chip-s star">★ ${ti.r}</span>` : ''}${(ti && ti.y) || inf.year ? `<span class="m-chip-s">${ti && ti.y ? ti.y : inf.year}</span>` : ''}${inf.q ? `<span class="m-chip-s">${inf.q === '4k' ? '4K' : inf.q === 'sd' ? 'SD' : inf.q + 'p'}</span>` : ''}${l.duration ? `<span class="m-chip-s">${fmtTime(l.duration)}</span>` : ''}</div>
       </div>
       <button class="m-icon-btn" data-sheet-close aria-label="${t('m.back')}">${icons.close()}</button>

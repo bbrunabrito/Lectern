@@ -69,3 +69,23 @@ export function enrich(api, items, infoOf, onUpdate) {
   };
   pump();
 }
+
+// Séries: o nome do curso ("Black Clover Dublado - ...") vira a busca no TMDB; vale para todos os episódios.
+let tvGenres = null;
+export const showName = (title) => cleanName(String(title || '').split(/\s[-–—|:]\s/)[0]);
+const tvKey = (name) => 'tv:' + name.toLowerCase();
+export function tvCached(name) { const v = cache[tvKey(name)]; return v === undefined ? undefined : v; }
+export async function loadTv(api, name) {
+  if (!name) return 0;
+  const k = tvKey(name);
+  if (k in cache) return cache[k];
+  if (!tvGenres) {
+    const g = await api.tmdb('/genre/tv/list?language=pt-BR');
+    tvGenres = Object.fromEntries((g.genres || []).map((x) => [x.id, x.name]));
+  }
+  const r = await api.tmdb(`/search/tv?query=${encodeURIComponent(name)}&language=pt-BR&include_adult=false`);
+  const m = r.results && r.results[0];
+  const v = m ? { id: m.id, n: m.name || '', p: m.poster_path || '', o: m.overview || '', g: (m.genre_ids || []).map((i) => tvGenres[i]).filter(Boolean), r: Math.round((m.vote_average || 0) * 10) / 10, y: (m.first_air_date || '').slice(0, 4) } : 0;
+  cache[k] = v; persist();
+  return v;
+}

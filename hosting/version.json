@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "2.5",
+  "versionCode": 8,
+  "versionName": "2.6",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "Chave do TMDB sincroniza com a conta: cole uma vez e vale em todos os aparelhos.",
+  "notes": "Detalhes de séries: pôster, nota, gêneros e sinopse da série nos episódios.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",
