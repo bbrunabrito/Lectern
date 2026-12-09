@@ -1,8 +1,8 @@
 {
-  "versionCode": 3,
-  "versionName": "2.1",
+  "versionCode": 4,
+  "versionName": "2.2",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "Novidade 2.1: o botão voltar do Android agora fecha o player, o leitor de quadrinhos e o curso antes de sair do app. A velocidade de reprodução escolhida fica lembrada.",
+  "notes": "Novidades da 2.2: tela inicial e de login renovadas, código do país (+55) já preenchido ao digitar o telefone e botão voltar também nas telas de login.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",
