@@ -1,7 +1,7 @@
 // Aviso de atualização: o APK é distribuído fora da loja, então o app consulta um version.json
 // publicado na hospedagem do projeto e avisa quando há uma versão mais nova.
 const BASE = 'https://lectern-sync-wa.web.app';
-const DOWNLOAD = 'https://github.com/wanderalvess/Lectern/releases/latest';
+const DOWNLOAD = 'https://github.com/wanderalvess/Lectern-fork/releases/latest';
 const EVERY = 6 * 3600 * 1000;
 
 export const currentVersion = () => ({ code: typeof __APP_VERSION_CODE__ === 'number' ? __APP_VERSION_CODE__ : 0, name: typeof __APP_VERSION_NAME__ === 'string' ? __APP_VERSION_NAME__ : '' });

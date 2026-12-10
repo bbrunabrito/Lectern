@@ -1,7 +1,7 @@
 {
   "versionCode": 9,
   "versionName": "2.7",
-  "url": "https://github.com/wanderalvess/Lectern/releases/latest",
+  "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
   "notes": "Tema claro e escuro, login renovado (criar conta, mostrar senha, esqueci minha senha) e Início com saudação, busca e atalhos.",
   "desktop": {
     "version": "1.0.0",
