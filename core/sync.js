@@ -106,6 +106,13 @@ class SyncService {
     return this.status();
   }
 
+  // Envia o e-mail de redefinição de senha da conta Lectern.
+  async resetPassword(email) {
+    const e = String(email || '').trim();
+    if (!e) throw new Error('EMAIL_OR_PASSWORD_MISSING');
+    await this._post(`${AUTH}:sendOobCode?key=${CONFIG.apiKey}`, { requestType: 'PASSWORD_RESET', email: e });
+  }
+
   signOut() {
     clearTimeout(this._timer);
     this.store.delSecret('syncRefresh');

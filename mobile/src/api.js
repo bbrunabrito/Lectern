@@ -47,6 +47,7 @@ export function createMobileApi() {
     syncStatus: async () => store.data.sync,
     syncSignIn: (email, password, create) => sync.signIn(email, password, !!create),
     syncSignOut: () => sync.signOut(),
+    syncResetPassword: (email) => sync.resetPassword(email),
     syncNow: () => sync.sync(),
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
     getComics: (courseId) => tg.getComics(courseId),

@@ -100,7 +100,7 @@ window.api = {
   getLessons: async () => lessons,
   getMaterials: async () => [],
   setSettings: async (p) => Object.assign(settings, p),
-  syncStatus: async () => sync, syncNow: noop, syncSignIn: noop, syncSignOut: noop,
+  syncStatus: async () => sync, syncNow: noop, syncSignIn: noop, syncSignOut: noop, syncResetPassword: noop,
   setHidden: noop, setKind: noop, setLibrary: noop, setProgress: noop, getNote: async () => '', setNote: noop,
   prefetch: noop, saveCredentials: noop, login: noop, submit: noop, logout: noop, download: noop,
   onEvent: () => {},

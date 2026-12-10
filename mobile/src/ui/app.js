@@ -57,6 +57,16 @@ const state = {
 };
 
 const t = (key, vars) => mt(state.lang, key, vars);
+
+// Tema do app: fica só neste aparelho (claro, escuro ou seguindo o sistema).
+const themeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+const getTheme = () => localStorage.getItem('lectern-theme') || 'dark';
+function applyTheme() {
+  const th = getTheme();
+  document.documentElement.dataset.theme = th === 'system' ? (themeMq && themeMq.matches ? 'light' : 'dark') : th;
+}
+themeMq?.addEventListener?.('change', applyTheme);
+applyTheme();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = (sec) => {
   const s = Math.max(0, Math.floor(sec || 0));
@@ -99,7 +109,7 @@ async function loadData() {
   state.lang = state.settings.lang || 'pt';
   state.sync = st.sync || {};
   state.library = st.library || {};
-  api.me().then((m) => { state.me = m; if (state.tab === 'account') render(); }).catch(() => {});
+  api.me().then((m) => { state.me = m; if (state.tab === 'account' || (state.tab === 'home' && !state.activeCourse && !state.playerLesson && !state.homeQuery && !document.body.classList.contains('cr-open'))) render(); }).catch(() => {});
   state.progress = prog.progress || {};
   state.last = prog.last || null;
   try {
@@ -202,10 +212,19 @@ function renderOnboard() {
   document.getElementById('ob-skip')?.addEventListener('click', done);
 }
 
+const EMAIL_RE = /^\S+@\S+\.\S+$/;
+
 function renderLogin() {
   const step = state.loginStep;
-  const title = step === 0 ? t('m.login.accTitle') : step === 1 ? t('m.login.apiTitle') : state.loginKind === 'phone' ? t('m.login.phoneTitle') : state.loginKind === 'code' ? t('m.login.codeTitle') : t('m.login.pwTitle');
-  const sub = step === 0 ? t('m.login.accSub') : step === 1 ? t('m.login.apiSub') : state.loginKind === 'phone' ? t('m.login.phoneSub') : state.loginKind === 'code' ? t('m.login.codeSub') : (state.loginHint || t('m.login.pwSub'));
+  const up = step === 0 && state.loginMode === 'up';
+  // redesenhar a tela (erro, "conectando") não pode apagar o que a pessoa já digitou
+  const formKey = step === 0 ? '0' : step + ':' + state.loginKind;
+  const keep = {};
+  if (state._lfKey === formKey) root.querySelectorAll('.m-login input[id]').forEach((i) => { keep[i.id] = i.value; });
+  state._lfKey = formKey;
+  const eye = (id) => `<button type="button" class="m-pw-eye" data-eye="${id}" aria-label="${t('m.login.showPw')}">${icons.eye()}</button>`;
+  const title = up ? t('m.login.upTitle') : step === 0 ? t('m.login.accTitle') : step === 1 ? t('m.login.apiTitle') : state.loginKind === 'phone' ? t('m.login.phoneTitle') : state.loginKind === 'code' ? t('m.login.codeTitle') : t('m.login.pwTitle');
+  const sub = up ? t('m.login.upSub') : step === 0 ? t('m.login.accSub') : step === 1 ? t('m.login.apiSub') : state.loginKind === 'phone' ? t('m.login.phoneSub') : state.loginKind === 'code' ? t('m.login.codeSub') : (state.loginHint || t('m.login.pwSub'));
   root.innerHTML = `
     <div class="m-app no-tabs m-page m-login">
       ${step === 0 ? heroBlock() : `<div class="m-login-brand">
@@ -223,7 +242,8 @@ function renderLogin() {
         <div class="m-stack">
           ${step === 0 ? `
             <input id="l-email" class="m-input" type="email" autocomplete="email" placeholder="${t('m.account.email')}">
-            <input id="l-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
+            <div class="m-pw"><input id="l-pass" class="m-input" type="password" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="${t('m.account.password')}">${eye('l-pass')}</div>
+            ${up ? `<div class="m-pw"><input id="l-pass2" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.login.pass2')}">${eye('l-pass2')}</div>` : `<button id="l-forgot" type="button" class="m-link" style="justify-self:end;align-self:flex-end;margin:-8px 0" ${state.loginBusy ? 'disabled' : ''}>${t('m.login.forgot')}</button>`}
           ` : step === 1 ? `
             <input id="l-api-id" class="m-input" inputmode="numeric" placeholder="API ID (ex: 12345678)">
             <input id="l-api-hash" class="m-input" placeholder="API Hash">
@@ -234,14 +254,15 @@ function renderLogin() {
           ` : state.loginKind === 'code' ? `
             <input id="l-val" class="m-input" inputmode="numeric" autocomplete="one-time-code" placeholder="${t('m.login.codePh')}">
           ` : `
-            <input id="l-val" class="m-input" type="password" placeholder="${t('m.login.pwPh')}">
+            <div class="m-pw"><input id="l-val" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.login.pwPh')}">${eye('l-val')}</div>
           `}
-          <div class="m-err">${esc(state.loginErr)}</div>
+          <div class="m-err" role="alert">${esc(state.loginErr)}</div>
+          ${state.loginMsg ? `<div class="m-ok" role="status">${esc(state.loginMsg)}</div>` : ''}
           <button id="l-btn" class="m-btn" ${state.loginBusy ? 'disabled' : ''}>
-            ${state.loginBusy ? t('m.login.connecting') : step === 0 ? t('m.account.signIn') : t('m.login.next')}
+            ${state.loginBusy ? `<span class="m-spin"></span>${t('m.login.connecting')}` : up ? t('m.account.create') : step === 0 ? t('m.account.signIn') : t('m.login.next')}
           </button>
           ${step === 0 ? `
-            <button id="l-create" class="m-btn secondary" ${state.loginBusy ? 'disabled' : ''}>${t('m.account.create')}</button>
+            <button id="l-mode" class="m-btn secondary" ${state.loginBusy ? 'disabled' : ''}>${up ? t('m.login.haveAccount') : t('m.account.create')}</button>
             <button id="l-skip" class="m-link" style="align-self:center">${t('m.login.skip')}</button>
           ` : ''}
         </div>
@@ -249,6 +270,9 @@ function renderLogin() {
       <p class="m-login-note">${step === 0 ? t('m.login.accNote') : t('m.login.privacy')}</p>
     </div>
   `;
+  for (const [id, v] of Object.entries(keep)) { const el = document.getElementById(id); if (el) el.value = v; }
+  root.querySelectorAll('[data-eye]').forEach((b) => { b.onclick = () => { const i = document.getElementById(b.dataset.eye); i.type = i.type === 'password' ? 'text' : 'password'; i.focus(); }; });
+  root.querySelectorAll('.m-login input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('l-btn').click(); } }));
 
   const goTelegram = async () => {
     // com a conta, o API ID/Hash vêm da nuvem: só falta o telefone
@@ -267,7 +291,11 @@ function renderLogin() {
   const accountAuth = async (create) => {
     const email = document.getElementById('l-email').value.trim();
     const pass = document.getElementById('l-pass').value;
+    state.loginMsg = '';
     if (!email || !pass) { state.loginErr = t('m.login.accMissing'); return renderLogin(); }
+    if (!EMAIL_RE.test(email)) { state.loginErr = t('m.login.accEmailBad'); return renderLogin(); }
+    if (create && pass.length < 6) { state.loginErr = t('m.login.accWeak'); return renderLogin(); }
+    if (create && pass !== document.getElementById('l-pass2').value) { state.loginErr = t('m.login.accMismatch'); return renderLogin(); }
     state.loginBusy = true; state.loginErr = ''; renderLogin();
     try {
       await api.syncSignIn(email, pass, create);
@@ -283,10 +311,20 @@ function renderLogin() {
   if (step >= 2) document.getElementById('l-val')?.focus();
   document.getElementById('l-guide')?.addEventListener('click', () => { state._fromGuide = true; state.onboard = 2; renderOnboard(); });
   document.getElementById('l-skip')?.addEventListener('click', () => { state.loginStep = 1; state.loginErr = ''; renderLogin(); });
-  document.getElementById('l-create')?.addEventListener('click', () => accountAuth(true));
+  document.getElementById('l-mode')?.addEventListener('click', () => { state.loginMode = up ? 'in' : 'up'; state.loginErr = ''; state.loginMsg = ''; renderLogin(); });
+  document.getElementById('l-forgot')?.addEventListener('click', async () => {
+    const email = document.getElementById('l-email').value.trim();
+    state.loginMsg = '';
+    if (!EMAIL_RE.test(email)) { state.loginErr = t('m.login.forgotNeedEmail'); return renderLogin(); }
+    state.loginBusy = true; state.loginErr = ''; renderLogin();
+    try { await api.syncResetPassword(email); state.loginMsg = t('m.login.forgotSent', { email }); }
+    catch (err) { state.loginErr = /EMAIL_NOT_FOUND/.test(err.message) ? t('m.login.accBad') : err.message; }
+    state.loginBusy = false;
+    renderLogin();
+  });
   document.getElementById('l-btn').onclick = async () => {
     state.loginErr = '';
-    if (step === 0) return accountAuth(false);
+    if (step === 0) return accountAuth(up);
     if (step === 1) {
       const id = document.getElementById('l-api-id').value.trim();
       const hash = document.getElementById('l-api-hash').value.trim();
@@ -409,14 +447,22 @@ document.addEventListener('click', (e) => {
   if (!on && ((state.activeCourse && state.lessonFav) || (!state.activeCourse && state.coursesFilter === 'favs' && state.tab === 'courses'))) render();
 }, true);
 
+// Miniatura do canal para as linhas do Início (continuar lendo, favoritos, busca).
+function rowThumb(courseId) {
+  const c = state.courses.find((x) => x.id === courseId) || { id: courseId, title: '' };
+  return `<span class="m-fr-thumb" style="background:${coverBg(c)}">${esc(initialsOf(c.title))}<img src="${avatarUrl(c.id, false)}" alt="" data-cover="1"></span>`;
+}
+const courseTitle = (courseId) => { const c = state.courses.find((x) => x.id === courseId); return c ? c.title : ''; };
+
 function cardHtml(c, cls) {
   const pct = coursePct(c.id);
+  const started = pct > 0 || courseStarted(c.id);
   return `
     <div class="m-car-item" data-open-course="${esc(c.id)}">
       <div class="m-car-cover">
         ${coverInner(c)}
         ${favBtn('c:' + c.id)}
-        ${pct > 0 ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}
+        ${started ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${Math.max(pct, 4)}%"></div></div>` : ''}
       </div>
       <div class="m-car-name">${esc(c.title)}</div>
       <div class="m-car-meta">${metaOf(c, pct)}</div>
@@ -439,17 +485,35 @@ function renderHome() {
   const lcl = lastCourse ? (state.cachedLessons?.[lastCourse.id] || []) : [];
   const lpm = lastCourse ? (state.progress[lastCourse.id] || {}) : {};
   const lastNext = lcl.find((l) => lpm[l.id] && !lpm[l.id].done) || lcl.find((l) => !(lpm[l.id] && lpm[l.id].done));
-
-  return `
-    <div class="m-page">
+  const more = videos.filter((c) => courseStarted(c.id) && coursePct(c.id) < 100 && (!lastCourse || c.id !== lastCourse.id)).slice(0, 12);
+  const onTop = new Set(more.map((c) => c.id).concat(lastCourse ? [lastCourse.id] : []));
+  const hour = new Date().getHours();
+  const greet = t(hour < 12 ? 'm.home.morning' : hour < 18 ? 'm.home.afternoon' : 'm.home.evening');
+  const firstName = String((state.me && state.me.name) || '').trim().split(/\s+/)[0];
+  const streakText = state.streak === 1 ? t('m.home.streakOne') : t('m.home.streak', { n: state.streak });
+  const q = (state.homeQuery || '').trim().toLowerCase();
+  const kinds = kindsPresent();
+  const top = `
       <div class="m-topbar">
-        <div class="m-logo"><span class="m-logo-mark">${icons.play(20)}</span> Lectern</div>
+        <div class="m-greet"><small>${firstName ? greet + ',' : 'Lectern'}</small><b>${esc(firstName || greet)}</b></div>
+        ${state.streak >= 1 ? `<div class="m-streak" title="${esc(streakText)}" aria-label="${esc(streakText)}">🔥 ${state.streak}</div>` : ''}
         <button class="m-avatar-btn" id="btn-go-account" aria-label="${t('m.nav.account')}">${icons.account()}</button>
       </div>
+      ${courses.length ? `<div class="m-home-search">${icons.search()}<input id="h-search" class="m-input" type="search" enterkeyhint="search" placeholder="${t('m.home.search')}" value="${esc(state.homeQuery || '')}"></div>` : ''}`;
+
+  if (q) {
+    const found = courses.filter((c) => String(c.title || '').toLowerCase().includes(q)).slice(0, 40);
+    return `
+    <div class="m-page">${top}
+      <div class="m-fav-list" style="margin-top:12px">${found.map((c) => `<div class="m-fav-row" data-open-course="${esc(c.id)}">${rowThumb(c.id)}<span class="m-fr-text"><b>${esc(c.title)}</b><small>${t('m.kind.' + kindOf(c))}${c.count ? ' · ' + t(countKey(c), { n: c.count }) : ''}</small></span></div>`).join('') || `<p class="m-muted">${t('m.home.noResults')}</p>`}</div>
+    </div>`;
+  }
+
+  return `
+    <div class="m-page">${top}
+      ${kinds.length > 1 ? `<div class="m-chips">${kinds.map((k) => `<button class="m-chip" data-see-kind="${k}">${t('m.kind.' + k)}</button>`).join('')}</div>` : ''}
 
       ${state.update ? `<div class="m-update"><div><b>${t('m.update.title', { v: esc(state.update.name) })}</b>${state.update.notes ? `<small>${esc(state.update.notes)}</small>` : ''}</div><a class="m-btn" href="${esc(state.update.url)}" target="_blank" rel="noopener">${t('m.update.btn')}</a></div>` : ''}
-
-      ${state.streak >= 1 ? `<div class="m-streak">🔥 ${state.streak === 1 ? t('m.home.streakOne') : t('m.home.streak', { n: state.streak })}</div>` : ''}
 
       ${lastCourse ? `
         <div class="m-sec-label">${t('m.home.continue')}</div>
@@ -468,7 +532,6 @@ function renderHome() {
       ` : ''}
 
       ${(() => {
-        const more = videos.filter((c) => courseStarted(c.id) && coursePct(c.id) < 100 && (!lastCourse || c.id !== lastCourse.id)).slice(0, 12);
         if (!more.length) return '';
         return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.inProgress')}</h3></div><div class="m-carousel">${more.map((c) => cardHtml(c)).join('')}</div>`;
       })()}
@@ -477,7 +540,7 @@ function renderHome() {
         const rc = (state.recentComics || []).filter((l) => courses.some((c) => c.id === l.courseId));
         if (!rc.length) return '';
         return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.continueReading')}</h3></div>
-          <div class="m-fav-list">${rc.slice(0, 6).map((l) => `<div class="m-fav-row" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}"><span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(t('m.comics.stoppedAt', { n: l.page + 1 }))}</small></span></div>`).join('')}</div>`;
+          <div class="m-fav-list">${rc.slice(0, 6).map((l) => `<div class="m-fav-row" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(t('m.comics.stoppedAt', { n: l.page + 1 }))}</small></span></div>`).join('')}</div>`;
       })()}
 
       ${(() => {
@@ -493,7 +556,7 @@ function renderHome() {
         if (!fl.length) return '';
         return `
           <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favLessons')}</h3></div>
-          <div class="m-fav-list">${fl.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}"><span>${esc(l.title)}</span>${favBtn('l:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
+          <div class="m-fav-list">${fl.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(courseTitle(l.courseId))}</small></span>${favBtn('l:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
       })()}
 
       ${(() => {
@@ -501,14 +564,16 @@ function renderHome() {
         if (!fc.length) return '';
         return `
           <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favComics')}</h3></div>
-          <div class="m-fav-list">${fc.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}"><span>${esc(l.title)}</span>${favBtn('m:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
+          <div class="m-fav-list">${fc.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(courseTitle(l.courseId))}</small></span>${favBtn('m:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
       })()}
 
       ${(() => {
-        const kinds = kindsPresent();
         if (!kinds.length) return `<div class="m-empty-guide"><h3>${t('m.home.emptyTitle')}</h3><ol><li>${t('m.home.empty1')}</li><li>${t('m.home.empty2')}</li><li>${t('m.home.empty3')}</li></ol></div>`;
         return kinds.map((k) => {
-          const items = courses.filter((c) => kindOf(c) === k);
+          // o que já está em "Continuar" / "Em andamento" não se repete aqui (a não ser que a seção ficasse vazia)
+          const all = courses.filter((c) => kindOf(c) === k);
+          const rest = all.filter((c) => !onTop.has(c.id));
+          const items = rest.length ? rest : all;
           return `
             <div class="m-sec-head">
               <h3 class="m-sec-title">${t('m.kind.' + k)}</h3>
@@ -709,6 +774,10 @@ function renderAccount() {
         ${settingRow(t('m.settings.lang'), '', `
           <div class="m-seg m-seg-inline" role="group">
             ${[['pt', 'PT'], ['en', 'EN'], ['es', 'ES']].map(([k, l]) => `<button class="${state.lang === k ? 'active' : ''}" data-lang="${k}">${l}</button>`).join('')}
+          </div>`)}
+        ${settingRow(t('m.settings.theme'), '', `
+          <div class="m-seg m-seg-inline" role="group">
+            ${[['light', 'm.theme.light'], ['dark', 'm.theme.dark'], ['system', 'm.theme.system']].map(([k, l]) => `<button class="${getTheme() === k ? 'active' : ''}" data-theme-opt="${k}">${t(l)}</button>`).join('')}
           </div>`)}
         ${settingRow(t('m.settings.includeGroups'), t('m.settings.includeGroupsHint'), sw('includeGroups', state.settings.includeGroups))}
       </div>
@@ -1326,6 +1395,17 @@ function bindMainEvents() {
       state.settings = await api.setSettings({ [k]: val });
       render();
     };
+  });
+
+  document.querySelectorAll('[data-theme-opt]').forEach((el) => {
+    el.onclick = () => { localStorage.setItem('lectern-theme', el.dataset.themeOpt); applyTheme(); render(); };
+  });
+  document.getElementById('h-search')?.addEventListener('input', (e) => {
+    state.homeQuery = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const el = document.getElementById('h-search');
+    if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* sem suporte */ } }
   });
 
   document.querySelectorAll('[data-lang]').forEach((el) => {
