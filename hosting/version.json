@@ -1,8 +1,8 @@
 {
-  "versionCode": 8,
-  "versionName": "2.6",
+  "versionCode": 9,
+  "versionName": "2.7",
   "url": "https://github.com/wanderalvess/Lectern/releases/latest",
-  "notes": "Detalhes de séries: pôster, nota, gêneros e sinopse da série nos episódios.",
+  "notes": "Tema claro e escuro, login renovado (criar conta, mostrar senha, esqueci minha senha) e Início com saudação, busca e atalhos.",
   "desktop": {
     "version": "1.0.0",
     "url": "https://github.com/wanderalvess/Lectern/releases/latest",
