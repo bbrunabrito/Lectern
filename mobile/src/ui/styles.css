@@ -832,3 +832,7 @@ img[data-cover]:not(.ok) { visibility: hidden; }
 .m-fav-row .m-fr-text { flex: 1; min-width: 0; }
 .m-fav-row .m-fav { margin-left: auto; background: transparent; color: var(--text-2); }
 .m-fav-row .m-fav.on { color: #ff5d7a; }
+
+/* Miniatura (picture-in-picture): a tela inteira vira a janelinha, então sobra só o vídeo */
+body.pip .m-player-ui, body.pip .m-p-end, body.pip .p-toast, body.pip .p-hint, body.pip .m-sheet-back { display: none !important; }
+body.pip .m-player video { object-fit: contain !important; }

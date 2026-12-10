@@ -104,6 +104,7 @@ const I = {
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" style="fill:currentColor;stroke:none"/></svg>',
   lock: '<svg viewBox="0 0 24 24" style="stroke-width:2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M18 6 9 12l9 6zM6 6v12"/></svg>',
+  pip: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>',
   close: '<svg viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   folder: '<svg viewBox="0 0 24 24" style="width:44px;height:44px;stroke-width:1.4"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -821,6 +822,7 @@ function renderCourse() {
           <button class="btn small primary" id="btnDone">${I.check} ${esc(t('course.complete'))}</button>
           <span class="sep"></span>
           <label class="check"><input type="checkbox" id="chkAuto"> ${esc(t('course.autoNext'))}</label>
+          ${document.pictureInPictureEnabled ? `<button class="btn small" id="btnPip" title="${esc(t('course.pipTitle'))}">${I.pip} ${esc(t('course.pip'))}</button>` : ''}
           <select id="rate" title="${esc(t('course.speed'))}">${[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => `<option value="${r}">${r}x</option>`).join('')}</select>
         </div>
         <div class="ctabs"><div class="tab ${v.tab === 'overview' ? 'active' : ''}" data-tab="overview">${esc(t('tab.overview'))}</div><div class="tab ${v.tab === 'notes' ? 'active' : ''}" data-tab="notes">${esc(t('tab.notes'))}</div><div class="tab ${v.tab === 'files' ? 'active' : ''}" data-tab="files" id="tabFiles">${esc(t('tab.files'))}</div><div class="tab ${v.tab === 'more' ? 'active' : ''}" data-tab="more">${esc(t('tab.more'))}</div></div>
@@ -844,6 +846,13 @@ function renderCourse() {
   $('#btnDone').onclick = toggleDone;
   $('#btnNext').onclick = () => step(1);
   $('#btnPrev').onclick = () => step(-1);
+  // Miniatura flutuante (picture-in-picture): fica por cima das outras janelas.
+  if ($('#btnPip')) $('#btnPip').onclick = async () => {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch { toast(t('course.pipErr')); }
+  };
   $$('.ol-head .chip[data-f]').forEach((ch) => ch.onclick = () => { v.filter = ch.dataset.f; $$('.ol-head .chip[data-f]').forEach((x) => x.classList.toggle('on', x === ch)); renderOutline(); });
   $('#chipExpand').onclick = () => {
     const all = v.open.size >= v.modules.length;

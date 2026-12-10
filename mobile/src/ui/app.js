@@ -6,6 +6,7 @@ import { checkUpdate, currentVersion } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { App as CapApp } from '@capacitor/app';
+import { pipSupported, pipSetState, pipEnter } from '../adapters/pip.js';
 
 // Imagem 1x1 transparente: sem ela o WebView desenha um "play" preto gigante e esticado antes do 1º quadro.
 const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
@@ -1044,6 +1045,7 @@ function renderPlayer() {
             <div class="m-muted p-sub">${esc(c.title)}</div>
           </div>
           <button class="m-icon-btn" id="p-fit" aria-label="${t('m.player.fill')}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          ${pipSupported() ? `<button class="m-icon-btn" id="p-pip" aria-label="${t('m.player.pip')}">${icons.pip()}</button>` : ''}
           <button class="m-icon-btn" id="p-rotate" aria-label="${t('m.player.rotate')}">${icons.rotate()}</button>
           <button class="m-icon-btn" id="p-done" aria-label="${t('m.player.markDone')}">${icons.check()}</button>
           <button class="m-icon-btn" id="p-notes">${icons.note()}</button>
@@ -1249,8 +1251,19 @@ function renderPlayer() {
   }
 
   document.getElementById('p-rotate').onclick = (e) => { e.stopPropagation(); setOrientation(!landscape); };
+  // Miniatura: pelo botão, ou saindo do app (Home) com o vídeo tocando.
+  const pipSync = () => pipSetState(!video.paused && !video.ended, video);
+  ['playing', 'pause', 'ended', 'loadedmetadata'].forEach((ev) => video.addEventListener(ev, pipSync));
+  video.addEventListener('pause', saveProg); // fechar a miniatura pausa o vídeo: guarda onde parou
+  pipSync();
+  const pipBtn = document.getElementById('p-pip');
+  if (pipBtn) pipBtn.onclick = async (e) => {
+    e.stopPropagation();
+    if (!(await pipEnter(video))) toast(t('m.player.pipErr'));
+  };
   document.getElementById('p-back').onclick = async () => {
     setOrientation(false); // volta ao normal (e ao sensor) ao sair do player
+    pipSetState(false);
     saveProg();
     clearInterval(timer);
     state.playerLesson = null;

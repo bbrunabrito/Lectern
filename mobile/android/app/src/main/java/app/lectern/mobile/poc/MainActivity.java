@@ -1,5 +1,40 @@
 package app.lectern.mobile.poc;
 
-import com.getcapacitor.BridgeActivity;
+import android.content.res.Configuration;
+import android.os.Bundle;
 
-public class MainActivity extends BridgeActivity {}
+import androidx.lifecycle.Lifecycle;
+
+import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(PipPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+
+    private PipPlugin pip() {
+        if (getBridge() == null) return null;
+        PluginHandle h = getBridge().getPlugin("Pip");
+        return h == null ? null : (PipPlugin) h.getInstance();
+    }
+
+    @Override
+    public void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        PipPlugin p = pip();
+        if (p != null) p.onUserLeave();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        PipPlugin p = pip();
+        if (p == null) return;
+        // Ao fechar a miniatura (X ou arrastar para fora) a Activity já está parada; ao expandir, continua visível.
+        boolean closed = !inPip && !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+        p.onModeChanged(inPip, closed);
+    }
+}
