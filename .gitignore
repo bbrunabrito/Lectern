@@ -20,3 +20,6 @@ hosting/*.apk
 
 .firebase/
 dist/
+
+# configuração local do agente (caminhos da máquina)
+.claude/
