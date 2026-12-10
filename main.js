@@ -4,7 +4,9 @@ const fs = require('fs');
 const { Store } = require('./src/store');
 const { TelegramService } = require('./src/telegram');
 const { createMediaServer } = require('./src/server');
+const { DlnaCast } = require('./src/cast');
 const { DriveService, isDriveId } = require('./src/drive');
+const { SyncService } = require('./core/sync');
 const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 // The app used to be called "TeleCursos": keep the user's data (session, progress, notes)
@@ -21,7 +23,7 @@ const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, store, tg, drive, media, mediaBase = '';
+let win, store, tg, sync, drive, media, cast, mediaBase = '';
 
 function send(ev) {
   if (win && !win.isDestroyed()) win.webContents.send('event', ev);
@@ -30,6 +32,7 @@ function send(ev) {
 function createWindow() {
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
+    icon: path.join(__dirname, 'build', 'icon.png'),
     width: 1320,
     height: 820,
     minWidth: 980,
@@ -58,11 +61,14 @@ async function boot() {
   // First run: follow the system language (English, Spanish or Brazilian Portuguese).
   if (!store.data.settings.lang) { store.setSettings({ lang: resolveLang(app.getLocale()) }); store.flush(); }
   tg = new TelegramService({ store, dataDir: dir });
+  sync = new SyncService(store);
+  sync.sync().catch(() => {}); // ao abrir: traz o progresso de outros aparelhos (se houver conta)
   tg.on('event', send);
   drive = new DriveService({ store, dataDir: dir, openBrowser: (url) => shell.openExternal(url) });
   drive.on('event', send);
   media = createMediaServer(tg, drive);
   mediaBase = await media.start();
+  cast = new DlnaCast();
 
   const h = (name, fn) => ipcMain.handle(name, async (_e, ...args) => {
     try { return { ok: true, data: await fn(...args) }; }
@@ -84,8 +90,34 @@ async function boot() {
   h('me', () => tg.me());
   // Cursos = canais do Telegram com índice + pastas do Google Drive adicionadas.
   h('listCourses', async () => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses() : [])]);
+  h('syncStatus', () => sync.status());
+  h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
+  h('syncSignOut', () => sync.signOut());
+  h('syncResetPassword', (email) => sync.resetPassword(email));
+  h('syncNow', () => sync.sync());
+  h('setHidden', (courseId, on) => store.setHidden(String(courseId), !!on));
+  h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));
   h('getLessons', (courseId, refresh) => (isDriveId(courseId) ? drive : tg).getLessons(courseId, { refresh }));
   h('getMaterials', (courseId) => (isDriveId(courseId) ? drive : tg).getMaterials(courseId));
+  h('getComics', (courseId) => (isDriveId(courseId) ? drive.getComics(String(courseId)) : tg.getComics(String(courseId))));
+  h('getComicsPage', async (courseId, opts = {}) => {
+    if (!isDriveId(courseId)) return tg.getComicsPage(String(courseId), opts);
+    const q = String(opts.search || '').toLowerCase(), lim = opts.limit || 60, from = Number(opts.offsetId) || 0;
+    const all = (await drive.getComics(String(courseId))).filter((c) => !q || (c.title + ' ' + c.fileName).toLowerCase().includes(q));
+    return { items: all.slice(from, from + lim), nextOffset: from + lim, done: from + lim >= all.length };
+  });
+  h('getFavorites', () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])));
+  h('setFavorite', (key, on) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now() }; store.save(); return true; });
+  h('getComicProgress', (courseId) => (store.data.comics || {})[String(courseId)] || {});
+  h('setComicPage', (courseId, itemId, page, pos) => {
+    const all = (store.data.comics ||= {});
+    const cid = String(courseId);
+    (all[cid] ||= {})[String(itemId)] = { page: Number(page) || 0, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), at: Date.now() };
+    store.save();
+    return true;
+  });
+  h('getComicFile', (courseId, msgId, format) => (isDriveId(courseId) ? drive.getComicFile(String(courseId), String(msgId), format) : tg.getComicFile(String(courseId), msgId, format)));
+  h('setKind', (courseId, kind) => tg.setKind(String(courseId), String(kind)));
   h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });
   // Google Drive
   h('driveStatus', () => drive.status());
@@ -102,6 +134,41 @@ async function boot() {
   h('getNote', (courseId, lessonId) => store.getNote(courseId, lessonId));
   h('setNote', (courseId, lessonId, text) => store.setNote(courseId, lessonId, text));
   h('setSettings', (patch) => store.setSettings(patch));
+  // Aviso de versão nova: o mesmo version.json do celular traz o campo `desktop` com a versão do instalador.
+  h('checkUpdate', async () => {
+    try {
+      const r = await fetch('https://lectern-sync-wa.web.app/version.json?t=' + Date.now(), { signal: AbortSignal.timeout(6000) });
+      const d = (await r.json()).desktop;
+      if (!d || !d.version) return null;
+      const num = (v) => String(v).split('.').map((x) => parseInt(x, 10) || 0);
+      const a = num(d.version), b = num(app.getVersion());
+      for (let i = 0; i < 3; i++) { if ((a[i] || 0) > (b[i] || 0)) return { name: String(d.version), url: String(d.url || ''), notes: String(d.notes || '') }; if ((a[i] || 0) < (b[i] || 0)) break; }
+    } catch { /* sem rede: sem aviso */ }
+    return null;
+  });
+  // Transmitir para a TV (DLNA): o vídeo só fica acessível na rede local enquanto se transmite.
+  h('castDiscover', () => cast.discover());
+  h('castPlay', async (deviceId, courseId, lessonId, title, start) => {
+    const dev = cast.device(String(deviceId));
+    const base = await media.startLan(dev.localIp);
+    const fromDrive = isDriveId(courseId);
+    const { mime } = await (fromDrive ? drive : tg).getMediaInfo(courseId, fromDrive ? String(lessonId) : Number(lessonId));
+    const url = `${base}/v/${encodeURIComponent(courseId)}/${encodeURIComponent(lessonId)}/video.mp4`;
+    return cast.load(dev.id, url, { title: String(title || 'Lectern'), mime, start: Number(start) || 0 });
+  });
+  h('castControl', (deviceId, action, value) => {
+    const id = String(deviceId);
+    if (action === 'pause') return cast.pause(id);
+    if (action === 'resume') return cast.resume(id);
+    if (action === 'seek') return cast.seek(id, Number(value) || 0);
+    throw new Error('Unknown cast action');
+  });
+  h('castStatus', (deviceId) => cast.status(String(deviceId)));
+  h('castStop', async (deviceId) => {
+    try { await cast.stop(String(deviceId)); } catch { /* TV já desligada ou fora da rede */ }
+    media.stopLan();
+    return true;
+  });
   h('openExternal', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
   h('download', async (courseId, lessonId, suggested) => {
     const r = await dialog.showSaveDialog(win, { defaultPath: suggested || `lesson-${lessonId}.mp4` });

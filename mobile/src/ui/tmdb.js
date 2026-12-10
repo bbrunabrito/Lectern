@@ -1,0 +1,91 @@
+// Capa, sinopse, nota e gênero dos filmes, buscados no TMDB pelo nome (só o título sai do aparelho).
+// Guarda tudo em cache local; só consulta os filmes que aparecem na tela.
+const KEY = 'lectern-tmdb';
+let cache = {};
+try { cache = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { cache = {}; }
+let genres = null;
+let saveT = null;
+const queue = [];
+const pending = new Set();
+let running = 0;
+
+const persist = () => { if (saveT) return; saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* cheio */ } }, 1500); };
+
+export function cleanName(title) {
+  return String(title || '')
+    .replace(/\((?:19|20)\d\d\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(dublado|legendado|dual [áa]udio|nacional|4k|2160p|1080p|720p|480p|hd|fhd|web-?dl|blu-?ray|hdrip|x26[45]|(?:19|20)\d\d)\b/gi, ' ')
+    .replace(/[._]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+const keyOf = (name, year) => `${name.toLowerCase()}|${year || ''}`;
+
+export function tmdbInfo(l, year) {
+  const k = keyOf(cleanName(l.title), year);
+  return cache[k] || null; // 0 = não achou
+}
+export function tmdbGenres() {
+  const set = new Set();
+  for (const v of Object.values(cache)) if (v && v.g) v.g.forEach((g) => set.add(g));
+  return [...set].sort((a, b) => a.localeCompare(b, 'pt'));
+}
+
+async function load(api, name, year) {
+  if (!genres) {
+    const g = await api.tmdb('/genre/movie/list?language=pt-BR');
+    genres = Object.fromEntries((g.genres || []).map((x) => [x.id, x.name]));
+  }
+  const q = encodeURIComponent(name);
+  let r = await api.tmdb(`/search/movie?query=${q}&language=pt-BR&include_adult=false${year ? '&year=' + year : ''}`);
+  let m = r.results && r.results[0];
+  if (!m && year) { r = await api.tmdb(`/search/movie?query=${q}&language=pt-BR&include_adult=false`); m = r.results && r.results[0]; }
+  if (!m) return 0;
+  return { id: m.id, p: m.poster_path || '', o: m.overview || '', g: (m.genre_ids || []).map((i) => genres[i]).filter(Boolean), r: Math.round((m.vote_average || 0) * 10) / 10, y: (m.release_date || '').slice(0, 4) };
+}
+
+// Pede os dados de uma lista de filmes; chama onUpdate quando algum chega.
+export function enrich(api, items, infoOf, onUpdate) {
+  queue.length = 0; // a lista na tela mudou: só interessa o que está visível agora
+  for (const k of [...pending]) if (!running) pending.delete(k);
+  for (const l of items) {
+    const name = cleanName(l.title);
+    if (!name) continue;
+    const year = infoOf(l).year;
+    const k = keyOf(name, year);
+    if (k in cache || pending.has(k)) continue;
+    pending.add(k);
+    queue.push({ k, name, year });
+  }
+  const pump = () => {
+    while (running < 4 && queue.length) {
+      const job = queue.shift();
+      running++;
+      load(api, job.name, job.year)
+        .then((v) => { cache[job.k] = v; persist(); onUpdate(); })
+        .catch((e) => { if (/401|403/.test(String(e.message))) queue.length = 0; })
+        .finally(() => { pending.delete(job.k); running--; pump(); });
+    }
+  };
+  pump();
+}
+
+// Séries: o nome do curso ("Black Clover Dublado - ...") vira a busca no TMDB; vale para todos os episódios.
+let tvGenres = null;
+export const showName = (title) => cleanName(String(title || '').split(/\s[-–—|:]\s/)[0]);
+const tvKey = (name) => 'tv:' + name.toLowerCase();
+export function tvCached(name) { const v = cache[tvKey(name)]; return v === undefined ? undefined : v; }
+export async function loadTv(api, name) {
+  if (!name) return 0;
+  const k = tvKey(name);
+  if (k in cache) return cache[k];
+  if (!tvGenres) {
+    const g = await api.tmdb('/genre/tv/list?language=pt-BR');
+    tvGenres = Object.fromEntries((g.genres || []).map((x) => [x.id, x.name]));
+  }
+  const r = await api.tmdb(`/search/tv?query=${encodeURIComponent(name)}&language=pt-BR&include_adult=false`);
+  const m = r.results && r.results[0];
+  const v = m ? { id: m.id, n: m.name || '', p: m.poster_path || '', o: m.overview || '', g: (m.genre_ids || []).map((i) => tvGenres[i]).filter(Boolean), r: Math.round((m.vote_average || 0) * 10) / 10, y: (m.first_air_date || '').slice(0, 4) } : 0;
+  cache[k] = v; persist();
+  return v;
+}

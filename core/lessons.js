@@ -7,9 +7,13 @@ function cleanTitle(caption, fileName, fallback) {
       const l = line
         .replace(/https?:\/\/\S+/g, '')
         .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, ' ')
+        .replace(/[​-‏⁠﻿]/g, '')
+        .replace(/^\s*=\s*/, '')
+        .replace(/\s*[-–—]?\s*indexado por\s+@\S+.*$/i, '')
         .replace(/\s+/g, ' ')
         .trim();
-      if (l.length >= 2) { t = l; break; }
+      // linhas genéricas ("ext", "Dia 3") não servem de título: segue para a próxima
+      if (l.length >= 2 && !/^(ext|extra|dia \d+|m[oó]dulo \d+)$/i.test(l)) { t = l; break; }
     }
   }
   if (!t && fileName) {
@@ -50,10 +54,46 @@ function messageToLesson(m, courseId) {
     caption: m.message || '',
     fileName,
     duration: v ? Math.round(Number(v.duration) || 0) : 0,
+    h: v ? Number(v.h) || 0 : 0,
     size: Number(doc.size) || 0,
     mime,
     hasThumb: !!(doc.thumbs && doc.thumbs.length),
   };
 }
 
-module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson };
+// Quadrinhos: arquivos .cbz / .cbr / .pdf enviados como documento no Telegram.
+const COMIC_EXT_RE = /\.(cbz|cbr|pdf|epub)$/i;
+
+function comicFormat(fileName, mime = '') {
+  const ext = (COMIC_EXT_RE.exec(String(fileName || '')) || [])[1];
+  if (ext) return ext.toLowerCase();
+  if (mime === 'application/vnd.comicbook+zip') return 'cbz';
+  if (mime === 'application/x-cbr') return 'cbr';
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'application/epub+zip') return 'epub';
+  return null;
+}
+
+// Converte uma mensagem em edição de quadrinho, ou null se não for quadrinho.
+function messageToComic(m, courseId) {
+  const doc = m && m.media && m.media.document;
+  if (!doc) return null;
+  const attrs = doc.attributes || [];
+  const f = attrs.find((a) => a.className === 'DocumentAttributeFilename');
+  const fileName = f ? f.fileName : '';
+  const format = comicFormat(fileName, doc.mimeType || '');
+  if (!format) return null;
+  return {
+    id: m.id,
+    courseId,
+    date: m.date,
+    title: cleanTitle(m.message, fileName, ''),
+    caption: m.message || '',
+    fileName,
+    format,
+    size: Number(doc.size) || 0,
+    mime: doc.mimeType || '',
+  };
+}
+
+module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson, comicFormat, messageToComic };

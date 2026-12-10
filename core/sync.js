@@ -1,0 +1,217 @@
+// Conta online (Firebase Auth + Firestore via REST): guarda progresso, anotações, "continuar
+// assistindo", canais-biblioteca e cursos dispensados, para continuar em outro aparelho.
+// Nada de vídeo ou sessão do Telegram sai do aparelho (só o API ID/Hash que você mesmo cadastrou). As regras do Firestore só deixam
+// cada pessoa ler/escrever o próprio documento (users/{uid}).
+
+const CONFIG = {
+  apiKey: 'AIzaSyDiytRhi3TuNhh22Yq0eocaw0tvDxW4veY', // chave pública do app web (não é segredo)
+  projectId: 'lectern-sync-wa',
+};
+
+const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts';
+const REFRESH = 'https://securetoken.googleapis.com/v1/token';
+const DOC = (uid) => `https://firestore.googleapis.com/v1/projects/${CONFIG.projectId}/databases/(default)/documents/users/${uid}/sync/state`;
+const MAX_JSON = 900 * 1024; // limite de 1 MB por documento do Firestore
+
+// Junta o estado local com o da nuvem, sem perder nada: progresso por aula vence quem
+// tem `updated` maior; "último" vence o mais recente; biblioteca e dispensados são união
+// (dispensado: o mais recente); anotações: a nuvem preenche o que falta e vence se for mais nova.
+function mergeState(local, remote, remoteAt = 0, localAt = 0) {
+  const out = { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, comics: {}, favorites: {} };
+  const L = local || {}, R = remote || {};
+  for (const src of [L.progress || {}, R.progress || {}]) {
+    for (const [cid, lessons] of Object.entries(src)) {
+      const dst = (out.progress[cid] ||= {});
+      for (const [lid, v] of Object.entries(lessons || {})) {
+        if (!dst[lid] || (v.updated || 0) > (dst[lid].updated || 0)) dst[lid] = v;
+      }
+    }
+  }
+  const remoteWins = remoteAt > localAt;
+  for (const [src, wins] of [[L.notes || {}, !remoteWins], [R.notes || {}, remoteWins]]) {
+    for (const [cid, notes] of Object.entries(src)) {
+      const dst = (out.notes[cid] ||= {});
+      for (const [lid, text] of Object.entries(notes || {})) if (wins || !(lid in dst)) dst[lid] = text;
+    }
+  }
+  const a = L.last, b = R.last;
+  out.last = a && b ? ((b.updated || 0) > (a.updated || 0) ? b : a) : a || b || null;
+  for (const src of [L.dismissed || {}, R.dismissed || {}]) {
+    for (const [cid, ts] of Object.entries(src)) out.dismissed[cid] = Math.max(out.dismissed[cid] || 0, ts || 0);
+  }
+  Object.assign(out.library, L.library || {}, R.library || {});
+  for (const src of [L.kinds || {}, R.kinds || {}]) {
+    for (const [cid, k] of Object.entries(src)) {
+      if (!out.kinds[cid] || (k.at || 0) > (out.kinds[cid].at || 0)) out.kinds[cid] = k;
+    }
+  }
+  for (const src of [L.comics || {}, R.comics || {}]) { // página lida de cada quadrinho: vence a mais recente
+    for (const [cid, items] of Object.entries(src)) {
+      const dst = (out.comics[cid] ||= {});
+      for (const [iid, v] of Object.entries(items || {})) if (!dst[iid] || (v.at || 0) > (dst[iid].at || 0)) dst[iid] = v;
+    }
+  }
+  for (const src of [L.favorites || {}, R.favorites || {}]) { // favoritos: o toque mais recente vence (marcar e desmarcar sincronizam)
+    for (const [k, v] of Object.entries(src)) if (!out.favorites[k] || (v.at || 0) > (out.favorites[k].at || 0)) out.favorites[k] = v;
+  }
+  for (const src of [L.hidden || {}, R.hidden || {}]) {
+    for (const [cid, h] of Object.entries(src)) {
+      if (!out.hidden[cid] || (h.at || 0) > (out.hidden[cid].at || 0)) out.hidden[cid] = h;
+    }
+  }
+  return out;
+}
+
+class SyncService {
+  constructor(store) {
+    this.store = store;
+    this._timer = null;
+    this._busy = false;
+    this._idToken = null;
+    this._expires = 0;
+    if (store && !store.onSave) store.onSave = () => this.schedule();
+  }
+
+  get uid() { return this.store.getSecret('syncUid'); }
+  get signedIn() { return !!(this.store.getSecret('syncRefresh') && this.uid); }
+
+  status() {
+    return { signedIn: this.signedIn, email: this.store.data.sync ? this.store.data.sync.email : '', lastSync: this.store.data.sync ? this.store.data.sync.lastSync : 0 };
+  }
+
+  async _post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+    return j;
+  }
+
+  _saveSession(j, email) {
+    // a resposta do login traz refreshToken; a da renovação traz refresh_token (sem isso o token era apagado e a conta "caía" após 1 h)
+    const rt = j.refreshToken || j.refresh_token;
+    if (rt) this.store.setSecret('syncRefresh', rt);
+    this.store.setSecret('syncUid', j.localId || j.user_id);
+    this._idToken = j.idToken || j.id_token;
+    this._expires = Date.now() + (Number(j.expiresIn || j.expires_in) - 60) * 1000;
+    this.store.data.sync = { ...(this.store.data.sync || {}), email: email || (this.store.data.sync || {}).email || '' };
+    this.store.save();
+  }
+
+  async signIn(email, password, create = false) {
+    const e = String(email || '').trim();
+    if (!e || !password) throw new Error('EMAIL_OR_PASSWORD_MISSING');
+    const j = await this._post(`${AUTH}:${create ? 'signUp' : 'signInWithPassword'}?key=${CONFIG.apiKey}`, { email: e, password, returnSecureToken: true });
+    this._saveSession(j, e);
+    await this.sync();
+    return this.status();
+  }
+
+  // Envia o e-mail de redefinição de senha da conta Lectern.
+  async resetPassword(email) {
+    const e = String(email || '').trim();
+    if (!e) throw new Error('EMAIL_OR_PASSWORD_MISSING');
+    await this._post(`${AUTH}:sendOobCode?key=${CONFIG.apiKey}`, { requestType: 'PASSWORD_RESET', email: e });
+  }
+
+  signOut() {
+    clearTimeout(this._timer);
+    this.store.delSecret('syncRefresh');
+    this.store.delSecret('syncUid');
+    this._idToken = null;
+    this.store.data.sync = {};
+    this.store.save();
+    return this.status();
+  }
+
+  async _token() {
+    if (this._idToken && Date.now() < this._expires) return this._idToken;
+    const rt = this.store.getSecret('syncRefresh');
+    if (!rt) throw new Error('NOT_SIGNED_IN');
+    const j = await this._post(`${REFRESH}?key=${CONFIG.apiKey}`, { grant_type: 'refresh_token', refresh_token: rt });
+    this._saveSession(j);
+    return this._idToken;
+  }
+
+  async _fetchRemote() {
+    const r = await fetch(DOC(this.uid), { headers: { Authorization: 'Bearer ' + (await this._token()) } });
+    if (r.status === 404) return null;
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+    const f = j.fields || {};
+    const tg = f.tgApiId && f.tgApiHash ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
+    const tmdb = f.tmdb && f.tmdb.stringValue ? String(f.tmdb.stringValue) : '';
+    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb };
+  }
+
+  async _putRemote(state, at) {
+    const json = JSON.stringify(state);
+    if (json.length > MAX_JSON) throw new Error('STATE_TOO_LARGE');
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=json&updateMask.fieldPaths=at', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { json: { stringValue: json }, at: { integerValue: String(at) } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  // API ID/Hash do Telegram (os do app da própria pessoa, de my.telegram.org) ficam no documento
+  // privado dela, para não precisar digitar de novo em outro aparelho. A sessão do Telegram NÃO sobe.
+  async _putCredentials(apiId, apiHash) {
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tgApiId&updateMask.fieldPaths=tgApiHash', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tgApiId: { stringValue: String(apiId) }, tgApiHash: { stringValue: String(apiHash) } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  // Chave/token do TMDB (gratuito, só lê dados públicos de filmes) também vai para o documento privado da conta.
+  async _putTmdb(token) {
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tmdb', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tmdb: { stringValue: String(token || '') } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  _local() {
+    const d = this.store.data;
+    return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds, comics: d.comics || {}, favorites: d.favorites || {} };
+  }
+
+  // Baixa, junta com o local, grava local e envia o resultado.
+  async sync() {
+    if (!this.signedIn || this._busy) return this.status();
+    this._busy = true;
+    try {
+      const remote = await this._fetchRemote();
+      const d = this.store.data;
+      const merged = mergeState(this._local(), remote && remote.state, remote ? remote.at : 0, (d.sync && d.sync.lastSync) || 0);
+      d.progress = merged.progress; d.notes = merged.notes; d.last = merged.last; d.dismissed = merged.dismissed; d.library = merged.library; d.hidden = merged.hidden; d.kinds = merged.kinds; d.comics = merged.comics; d.favorites = merged.favorites;
+      const now = Date.now();
+      await this._putRemote(merged, now);
+      const lid = this.store.getSecret('apiId'), lh = this.store.getSecret('apiHash');
+      if (remote && remote.tg && !(lid && lh)) { this.store.setSecret('apiId', remote.tg.apiId); this.store.setSecret('apiHash', remote.tg.apiHash); }
+      else if (lid && lh && !(remote && remote.tg && remote.tg.apiId === String(lid) && remote.tg.apiHash === String(lh))) await this._putCredentials(lid, lh);
+      const lt = this.store.getSecret('tmdb') || '';
+      const rt = (remote && remote.tmdb) || '';
+      if (rt && !lt) this.store.setSecret('tmdb', rt);          // outro aparelho já cadastrou: usa aqui
+      else if (lt && lt !== rt) await this._putTmdb(lt);        // este aparelho tem e a conta não
+      d.sync = { ...(d.sync || {}), lastSync: now, error: '' };
+      if (this.store._write) this.store._write(this.store.file, d); else this.store.flush();
+    } catch (e) {
+      this.store.data.sync = { ...(this.store.data.sync || {}), error: e.message };
+      throw e;
+    } finally { this._busy = false; }
+    return this.status();
+  }
+
+  // Chamado a cada gravação local: envia em lote, no máximo a cada ~20 s.
+  schedule() {
+    if (!this.signedIn || this._timer) return;
+    this._timer = setTimeout(() => { this._timer = null; this.sync().catch(() => {}); }, 20000);
+  }
+}
+
+module.exports = { SyncService, mergeState };

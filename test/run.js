@@ -5,15 +5,29 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cleanTitle, sortLessons, messageToLesson } = require('../src/lessons');
+const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic } = require('../core/lessons');
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
+const { DlnaCast, parseDevice, toClock, fromClock } = require('../src/cast');
 const { DriveService } = require('../src/drive');
-const { isIndexText, parseIndex, lessonTag } = require('../src/course-index');
+const { isIndexText, parseIndex, lessonTag } = require('../core/course-index');
+const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../core/movies');
 const { STRINGS, translate, resolveLang } = require('../renderer/i18n');
 
 let passed = 0;
+const MOVIE = `Missão No Mar Vermelho
+
+📆 Ano: 2019
+
+📣 Áudio: DUB
+
+✍️ Gênero: #Drama #Suspense
+
+🧑‍💻 Sinopse: Agentes disfarçados abrem um hotel falso.
+
+Filme aqui em baixo`;
+
 const ok = (name, fn) => Promise.resolve().then(fn).then(() => { passed++; console.log('✓', name); }, (e) => { console.error('✗', name, '\n', e); process.exitCode = 1; });
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'telecursos-'));
@@ -53,6 +67,28 @@ function get(url, headers = {}) {
     assert.strictEqual(cleanTitle(fakeMsg.message, '', ''), 'Aula 1 - Introdução');
     assert.strictEqual(cleanTitle('#a #b', 'meu_video.final.mp4', ''), 'meu video final');
     assert.strictEqual(cleanTitle('', '', 'Aula 3'), 'Aula 3');
+  });
+
+  await ok('messageToComic reconhece cbz, cbr e pdf e ignora vídeo', () => {
+    const doc = (fileName, mimeType) => ({ id: 5, date: 1, message: 'Naruto Vol. 1', media: { document: { mimeType, size: 100, attributes: [{ className: 'DocumentAttributeFilename', fileName }] } } });
+    assert.strictEqual(messageToComic(doc('Naruto 01.cbz', 'application/zip'), 'c').format, 'cbz');
+    assert.strictEqual(messageToComic(doc('Naruto 01.CBR', 'application/x-rar'), 'c').format, 'cbr');
+    assert.strictEqual(messageToComic(doc('manga.pdf', 'application/pdf'), 'c').format, 'pdf');
+    assert.strictEqual(messageToComic(doc('filme.mp4', 'video/mp4'), 'c'), null);
+    assert.strictEqual(comicFormat('', 'application/pdf'), 'pdf');
+    assert.strictEqual(comicFormat('livro.epub', ''), 'epub');
+    const { episodeInfo, episodeLabel } = require('../core/movies');
+    const { mergeState } = require('../core/sync');
+    const mf = mergeState({ favorites: { 'c:1': { on: true, at: 5 }, 'c:2': { on: true, at: 1 } } }, { favorites: { 'c:1': { on: false, at: 9 }, 'c:3': { on: true, at: 2 } } });
+    assert.strictEqual(mf.favorites['c:1'].on, false); // o toque mais recente vence
+    assert.strictEqual(mf.favorites['c:2'].on && mf.favorites['c:3'].on, true);
+    assert.strictEqual(episodeLabel(episodeInfo('Episódio 13 - Chuck Contra o Adeus', 'Chuck T05E13 Dublado.mp4')), 'Episódio 13 · Chuck Contra o Adeus');
+    assert.strictEqual(episodeInfo('Black clover (S02)\n• Episode : 177', '').season, 2);
+    assert.strictEqual(episodeInfo('01', 'x.mp4').episode, 1);
+    assert.strictEqual(episodeInfo('Aula 1 - Introdução', 'a.mp4'), null);
+    assert.strictEqual(comicFormat('', 'application/epub+zip'), 'epub');
+    assert.strictEqual(messageToComic(doc('livro.epub', 'application/epub+zip'), 'c').format, 'epub');
+    assert.strictEqual(messageToComic({ id: 1 }, 'c'), null);
   });
 
   await ok('messageToLesson extrai duração, nome e tamanho', () => {
@@ -165,6 +201,59 @@ function get(url, headers = {}) {
     });
   }
 
+
+  await ok('transmitir: servidor da rede usa token próprio, só serve vídeo e fecha ao parar', async () => {
+    const lanBase = await srv.startLan('127.0.0.1');
+    assert.notStrictEqual(lanBase.split('/').pop(), base.split('/').pop(), 'token deveria ser outro');
+    const r = await get(`${lanBase}/v/c1/7/video.mp4`, { Range: 'bytes=100-' });
+    assert.strictEqual(r.status, 206);
+    assert.ok(r.body.equals(DATA.subarray(100)), 'pedido aberto vai até o fim do arquivo');
+    assert.strictEqual(r.headers['transfermode.dlna.org'], 'Streaming');
+    assert.ok(/DLNA\.ORG_OP=01/.test(r.headers['contentfeatures.dlna.org']));
+    const lanOrigin = lanBase.slice(0, lanBase.lastIndexOf('/'));
+    assert.strictEqual((await get(`${lanOrigin}/${base.split('/').pop()}/v/c1/7`)).status, 404, 'token local não vale na rede');
+    assert.strictEqual((await get(`${lanBase}/t/c1/7`)).status, 404, 'só vídeo');
+    assert.strictEqual((await get(url, { Range: 'bytes=0-9' })).headers['transfermode.dlna.org'], undefined);
+    srv.stopLan();
+    await assert.rejects(get(`${lanBase}/v/c1/7`));
+  });
+
+  await ok('transmitir: fala DLNA com a TV (descrição, tocar, posição, avançar)', async () => {
+    const calls = [];
+    const tv = http.createServer((req, res) => {
+      if (req.url === '/desc.xml') return res.end(`<root><device><friendlyName>TV da Sala &amp; Cia</friendlyName><UDN>uuid:tv-1</UDN><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/rc</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>ctl/av</controlURL></service></serviceList></device></root>`);
+      let body = '';
+      req.on('data', (c) => { body += c; }).on('end', () => {
+        const action = /#(\w+)"/.exec(req.headers.soapaction)[1];
+        calls.push({ url: req.url, action, body });
+        if (action === 'Seek' && /9:99:99/.test(body)) { res.writeHead(500); return res.end('<s:Fault><errorDescription>Seek mode not supported</errorDescription></s:Fault>'); }
+        const out = action === 'GetTransportInfo' ? '<CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState>'
+          : action === 'GetPositionInfo' ? '<TrackDuration>1:02:03</TrackDuration><RelTime>0:01:05</RelTime>' : '';
+        res.end(`<s:Envelope><s:Body><u:${action}Response>${out}</u:${action}Response></s:Body></s:Envelope>`);
+      });
+    });
+    await new Promise((r) => tv.listen(0, '127.0.0.1', r));
+    const loc = `http://127.0.0.1:${tv.address().port}/desc.xml`;
+    const dev = parseDevice(await (await fetch(loc)).text(), loc);
+    assert.strictEqual(dev.name, 'TV da Sala & Cia');
+    assert.strictEqual(dev.av.url, `http://127.0.0.1:${tv.address().port}/ctl/av`);
+    const cast = new DlnaCast();
+    cast.devices.set('tv', { id: 'tv', name: dev.name, av: dev.av, localIp: '127.0.0.1' });
+    await cast.load('tv', 'http://192.168.0.5:1234/tok/v/c1/7/video.mp4?a=1&b=2', { title: 'Aula <1>', mime: 'video/mp4' });
+    assert.deepStrictEqual(calls.map((c) => c.action), ['Stop', 'SetAVTransportURI', 'Play']);
+    assert.ok(calls[1].body.includes('<CurrentURI>http://192.168.0.5:1234/tok/v/c1/7/video.mp4?a=1&amp;b=2</CurrentURI>'));
+    assert.ok(calls[1].body.includes('&lt;dc:title&gt;Aula &amp;lt;1&amp;gt;&lt;/dc:title&gt;'), 'metadados escapados duas vezes');
+    assert.deepStrictEqual(await cast.status('tv'), { state: 'paused', pos: 65, dur: 3723 });
+    await cast.seek('tv', 3725);
+    assert.ok(calls.at(-1).body.includes('<Target>1:02:05</Target>'));
+    await assert.rejects(cast._soap('tv', 'Seek', { Unit: 'REL_TIME', Target: '9:99:99' }), /Seek mode not supported/);
+    assert.throws(() => cast.device('outra'), /TV not found/);
+    assert.strictEqual(toClock(59), '0:00:59');
+    assert.strictEqual(fromClock('NOT_IMPLEMENTED'), 0);
+    tv.close(); tv.closeAllConnections();
+  });
 
   await ok('stream: pedaços em cache não são baixados de novo', async () => {
     let calls = 0;
@@ -392,7 +481,176 @@ function get(url, headers = {}) {
     assert.ok(!drive.connected());
   });
 
+  await ok('conta: API ID/Hash sobem para a conta e chegam em outro aparelho sem digitar', async () => {
+    const { SyncService } = require('../core/sync');
+    let doc = null;
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      const body = o.body ? JSON.parse(o.body) : null;
+      if (o.method === 'PATCH') { doc = { fields: { ...(doc ? doc.fields : {}), ...body.fields } }; return { ok: true, status: 200, json: async () => ({}) }; }
+      return doc ? { ok: true, status: 200, json: async () => doc } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const mk = () => {
+      const secrets = { syncRefresh: 'r', syncUid: 'u' };
+      const store = { data: { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, sync: {} }, file: 'x',
+        getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret() {}, save() {}, flush() {} };
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      return { s, store };
+    };
+    try {
+      const a = mk(); a.store.setSecret('apiId', 12345); a.store.setSecret('apiHash', 'a'.repeat(32));
+      await a.s.sync();
+      const b = mk();
+      await b.s.sync();
+      assert.strictEqual(b.store.getSecret('apiId'), '12345');
+      assert.strictEqual(b.store.getSecret('apiHash'), 'a'.repeat(32));
+      assert.ok(!('session' in doc.fields), 'a sessão do Telegram não sobe');
+    } finally { global.fetch = realFetch; }
+  });
+
+  await ok('quadrinhos: página lida de cada edição se junta pela mais recente', async () => {
+    const { mergeState } = require('../core/sync');
+    const m = mergeState({ comics: { c: { 1: { page: 5, at: 10 } } } }, { comics: { c: { 1: { page: 9, at: 20 }, 2: { page: 1, at: 5 } } } }, 0, 0);
+    assert.strictEqual(m.comics.c[1].page, 9);
+    assert.strictEqual(m.comics.c[2].page, 1);
+  });
+
+  await ok('conta: renovar o token guarda o novo refresh_token (não apaga a sessão)', async () => {
+    const { SyncService } = require('../core/sync');
+    const secrets = { syncRefresh: 'velho', syncUid: 'u' };
+    const store = { data: { sync: { email: 'a@b.c' } }, file: 'x', getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret() {}, save() {}, flush() {} };
+    const s = new SyncService(store);
+    s._saveSession({ access_token: 'T', id_token: 'T', refresh_token: 'novo', user_id: 'u', expires_in: '3600' });
+    assert.strictEqual(secrets.syncRefresh, 'novo');
+    s._saveSession({ idToken: 'T2', refreshToken: 'login', localId: 'u', expiresIn: '3600' }, 'a@b.c');
+    assert.strictEqual(secrets.syncRefresh, 'login');
+  });
+
   srv.stop();
   console.log(`\n${passed} testes passaram`);
   fs.rmSync(tmp, { recursive: true, force: true });
 })();
+
+ok('filmes: reconhece e lê o post', () => {
+  assert.ok(isMoviePost(MOVIE));
+  assert.ok(!isMoviePost('Bom dia pessoal'));
+  const m = parseMoviePost(MOVIE);
+  assert.strictEqual(m.title, 'Missão No Mar Vermelho');
+  assert.strictEqual(m.year, '2019');
+  assert.strictEqual(m.audio, 'DUB');
+  assert.deepStrictEqual(m.genres, ['Drama', 'Suspense']);
+  assert.ok(m.plot.startsWith('Agentes'));
+});
+ok('filmes: liga cada vídeo ao post anterior', () => {
+  const r = matchPosts([{ id: 1, text: 'a' }, { id: 3, text: 'b' }], [2, 4, 5]);
+  assert.strictEqual(r.get(2).id, 1);
+  assert.strictEqual(r.get(4).id, 3);
+  assert.ok(!r.has(5));
+});
+
+ok('séries: lê temporada e episódio das legendas', () => {
+  const a = parseEpisode('Chaotic T02 E26 Dublado');
+  assert.strictEqual(episodeSection(a), 'Chaotic · Temporada 2');
+  assert.strictEqual(episodeTitle(a), 'Episódio 26 · Dublado');
+  const b = parseEpisode('🇧🇷 | Dublado • 2ª Temporada Episódio 08 @Canal');
+  assert.strictEqual(episodeSection(b), 'Temporada 2');
+  assert.strictEqual(b.episode, 8);
+  assert.strictEqual(parseEpisode('Batman: A Queda do Morcego - Parte 1 (2026) 1080p'), null);
+});
+ok('biblioteca: canal sem marca continua como antes', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'lib-')));
+  const tg = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(tg._isLibrary('1'), false);
+  tg.setLibrary('1', true);
+  assert.strictEqual(tg._isLibrary('1'), true);
+  tg.setLibrary('1', false);
+  assert.strictEqual(tg._isLibrary('1'), false);
+});
+
+ok('sync: junta progresso, anotações, último e biblioteca sem perder nada', () => {
+  const { mergeState } = require('../core/sync');
+  const local = { progress: { a: { 1: { pos: 50, updated: 100 }, 2: { pos: 5, updated: 300 } } }, notes: { a: { 1: 'local' } }, last: { courseId: 'a', lessonId: 2, updated: 300 }, dismissed: { x: 10 }, library: { a: true } };
+  const remote = { progress: { a: { 1: { pos: 90, updated: 200 }, 3: { pos: 1, updated: 50 } } }, notes: { a: { 1: 'nuvem', 2: 'só nuvem' } }, last: { courseId: 'a', lessonId: 1, updated: 200 }, dismissed: { x: 20 }, library: { b: true } };
+  const m = mergeState(local, remote, 0, 10);
+  assert.strictEqual(m.progress.a[1].pos, 90); // nuvem mais nova
+  assert.strictEqual(m.progress.a[2].pos, 5); // só local
+  assert.strictEqual(m.progress.a[3].pos, 1); // só nuvem
+  assert.strictEqual(m.last.lessonId, 2);
+  assert.strictEqual(m.notes.a[1], 'local'); // local mais novo
+  assert.strictEqual(m.notes.a[2], 'só nuvem');
+  assert.strictEqual(m.dismissed.x, 20);
+  assert.deepStrictEqual(m.library, { a: true, b: true });
+  assert.strictEqual(mergeState(local, remote, 99, 10).notes.a[1], 'nuvem');
+});
+
+ok('mp4: cabeçalho do primeiro mdat passa a cobrir o resto do arquivo', () => {
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const file = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100), box('mdat', 100)]); // 264 bytes
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:1', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  svc._maybePatchMdat('c', 1, 0, file);
+  assert.strictEqual(file.readUInt32BE(64), file.length - 64); // 1º mdat agora vai até o fim
+  assert.strictEqual(file.readUInt32BE(164), 100); // o resto não muda
+  // mdat único (já é um bloco só): não mexe
+  const one = Buffer.concat([box('ftyp', 24), box('moov', 40), box('mdat', 100)]);
+  svc._msgCache.set('c:2', { t: Date.now(), m: { media: { document: { size: one.length } } } });
+  svc._maybePatchMdat('c', 2, 0, one);
+  assert.strictEqual(one.readUInt32BE(64), 100);
+  // fMP4 (mvex): não mexe
+  const moov = box('moov', 48); moov.write('mvex', 20, 'latin1');
+  const frag = Buffer.concat([box('ftyp', 24), moov, box('mdat', 100), box('mdat', 100)]);
+  svc._msgCache.set('c:3', { t: Date.now(), m: { media: { document: { size: frag.length } } } });
+  svc._maybePatchMdat('c', 3, 0, frag);
+  assert.strictEqual(frag.readUInt32BE(72), 100);
+});
+
+ok('mp4: corrige o pedaço do mdat que chegou antes do pedaço 0 (moov maior que um pedaço)', () => {
+  const { REQ } = require('../src/telegram');
+  const box = (type, size) => { const b = Buffer.alloc(size); b.writeUInt32BE(size, 0); b.write(type, 4, 'latin1'); return b; };
+  const moovSize = REQ + 4096; // maior que um pedaço
+  const file = Buffer.concat([box('ftyp', 24), box('moov', moovSize), box('mdat', 5000), box('mdat', 5000)]);
+  const mdatAt = 24 + moovSize;
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mdat2-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp, patchMdat: true });
+  svc._msgCache.set('c:9', { t: Date.now(), m: { media: { document: { size: file.length } } } });
+  const c0 = Buffer.from(file.subarray(0, REQ));
+  const c1 = Buffer.from(file.subarray(REQ, REQ * 2));
+  svc._maybePatchMdat('c', 9, 1, c1); // o pedaço 1 chega primeiro: ainda não dá para saber onde está o mdat
+  svc._chunks.set('c:9:1', c1);
+  svc._maybePatchMdat('c', 9, 0, c0); // o pedaço 0 revela a posição e corrige o que já está em cache
+  assert.strictEqual(c1.readUInt32BE(mdatAt - REQ), file.length - mdatAt);
+});
+
+ok('ocultar canal: vence o mais recente e sincroniza entre aparelhos', () => {
+  const { mergeState } = require('../core/sync');
+  const local = { hidden: { a: { on: true, at: 100 }, b: { on: true, at: 100 } } };
+  const remote = { hidden: { a: { on: false, at: 200 }, c: { on: true, at: 50 } } };
+  const m = mergeState(local, remote, 0, 0);
+  assert.strictEqual(m.hidden.a.on, false); // mostrar de novo, mais recente, vence
+  assert.strictEqual(m.hidden.b.on, true);
+  assert.strictEqual(m.hidden.c.on, true);
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'hid-')));
+  assert.strictEqual(st.setHidden('x', true), true);
+  assert.strictEqual(st.data.hidden.x.on, true);
+});
+
+ok('tipos: escolha explícita define biblioteca, e sincroniza pelo mais recente', () => {
+  const { mergeState } = require('../core/sync');
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'kind-')));
+  const svc = new TelegramService({ store: st, dataDir: tmp });
+  assert.strictEqual(svc._isLibrary('1'), false);
+  svc.setKind('1', 'anime');
+  assert.strictEqual(svc._isLibrary('1'), true);
+  assert.strictEqual(svc._kindOf('1', 'x'), 'anime');
+  svc.setKind('1', 'none');
+  assert.strictEqual(svc._isLibrary('1'), false);
+  assert.throws(() => svc.setKind('1', 'qualquer'));
+  // sugestão pelo conteúdo já carregado
+  st.data.library['2'] = true;
+  st.data.lessons['2'] = { items: [{ section: 'Chaotic · Temporada 1' }, { section: 'Chaotic · Temporada 2' }] };
+  assert.strictEqual(svc._kindOf('2', 'Chaotic'), 'series');
+  assert.strictEqual(svc._kindOf('2', 'Animes AniCat'), 'anime');
+  const m = mergeState({ kinds: { a: { kind: 'movie', at: 1 } } }, { kinds: { a: { kind: 'series', at: 2 } } }, 0, 0);
+  assert.strictEqual(m.kinds.a.kind, 'series');
+});

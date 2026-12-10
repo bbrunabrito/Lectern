@@ -4,6 +4,8 @@ const fs = require('fs');
 const { isDriveId } = require('./drive');
 
 const OPEN_RANGE_CAP = 16 * 1024 * 1024;
+// OP=01: aceita Range em bytes; FLAGS: streaming em segundo plano, DLNA 1.5.
+const DLNA_FEATURES = 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
 
 // Servidor HTTP local (127.0.0.1) que serve os vídeos (Telegram e Google Drive) com suporte a Range,
 // permitindo usar <video> normalmente (buscar/seek, retomar) sem baixar o arquivo inteiro.
@@ -11,14 +13,22 @@ function createMediaServer(tg, drive) {
   const token = crypto.randomBytes(16).toString('hex');
   let port = 0;
 
-  const server = http.createServer(async (req, res) => {
+  // Transmissão para a TV: um segundo servidor, só enquanto se transmite, preso ao IP da rede local,
+  // com token próprio e servindo apenas vídeo (o servidor principal continua só em 127.0.0.1).
+  let lan = null; // { server, ip, port, token }
+
+  // lanInfo: null no servidor local; { ip, port, token } no da rede.
+  const handle = (lanInfo) => async (req, res) => {
     try {
-      // Anti DNS-rebinding: só aceita Host local.
-      if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) { res.writeHead(403); return res.end(); }
+      // Anti DNS-rebinding: só aceita o Host esperado (local, ou o IP:porta da rede ao transmitir).
+      const host = req.headers.host || '';
+      if (lanInfo ? host !== `${lanInfo.ip}:${lanInfo.port}` : !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) { res.writeHead(403); return res.end(); }
       const u = new URL(req.url, 'http://127.0.0.1');
       const parts = u.pathname.split('/').filter(Boolean);
-      if (parts[0] !== token) { res.writeHead(404); return res.end(); }
+      if (parts[0] !== (lanInfo ? lanInfo.token : token)) { res.writeHead(404); return res.end(); }
       const kind = parts[1];
+      if (lanInfo && kind !== 'v') { res.writeHead(404); return res.end(); }
+      req.lan = !!lanInfo;
       const courseId = decodeURIComponent(parts[2] || '');
 
       if (drive && isDriveId(courseId)) {
@@ -42,20 +52,24 @@ function createMediaServer(tg, drive) {
       if (!res.headersSent) res.writeHead(e && e.status === 403 ? 403 : 404); // 403: dono bloqueou o download
       res.end();
     }
-  });
+  };
+  const server = http.createServer(handle(null));
 
   // src: Telegram ou Drive — ambos expõem getMediaInfo() e streamRange() (pedaços com cache).
   async function serveVideo(src, req, res, courseId, msgId) {
     const { size, mime } = await src.getMediaInfo(courseId, msgId);
     let start = 0;
     let end = size - 1;
+    // Cabeçalhos que as TVs DLNA exigem para aceitar o vídeo e permitir avançar/voltar.
+    const dlna = req.lan ? { 'transferMode.dlna.org': 'Streaming', 'contentFeatures.dlna.org': DLNA_FEATURES } : {};
     const range = req.headers.range;
     const m = range && /bytes=(\d*)-(\d*)/.exec(range);
     if (m) {
       if (m[1] === '' && m[2] !== '') start = Math.max(0, size - Number(m[2]));
       else {
         start = Number(m[1]);
-        end = m[2] !== '' ? Math.min(Number(m[2]), size - 1) : Math.min(size - 1, start + OPEN_RANGE_CAP - 1);
+        // A TV espera o arquivo até o fim num pedido aberto; o <video> do app aceita receber em partes.
+        end = m[2] !== '' ? Math.min(Number(m[2]), size - 1) : req.lan ? size - 1 : Math.min(size - 1, start + OPEN_RANGE_CAP - 1);
       }
       if (!(start >= 0) || start >= size || start > end) {
         res.writeHead(416, { 'Content-Range': `bytes */${size}` });
@@ -66,9 +80,10 @@ function createMediaServer(tg, drive) {
         'Accept-Ranges': 'bytes',
         'Content-Range': `bytes ${start}-${end}/${size}`,
         'Content-Length': end - start + 1,
+        ...dlna,
       });
     } else {
-      res.writeHead(200, { 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Content-Length': size });
+      res.writeHead(200, { 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Content-Length': size, ...dlna });
     }
     if (req.method === 'HEAD') return res.end();
 
@@ -100,7 +115,28 @@ function createMediaServer(tg, drive) {
         });
       });
     },
-    stop() { server.close(); },
+    // Abre o vídeo para a rede local no IP dado (o da placa que enxerga a TV); devolve a base da URL.
+    startLan(ip) {
+      if (lan && lan.ip === ip) return Promise.resolve(`http://${ip}:${lan.port}/${lan.token}`);
+      this.stopLan();
+      return new Promise((resolve, reject) => {
+        const info = { ip, port: 0, token: crypto.randomBytes(16).toString('hex') };
+        const srv = http.createServer(handle(info));
+        srv.once('error', reject);
+        srv.listen(0, ip, () => {
+          info.port = srv.address().port;
+          lan = { ...info, server: srv };
+          info.server = srv;
+          resolve(`http://${ip}:${info.port}/${info.token}`);
+        });
+      });
+    },
+    stopLan() {
+      if (!lan) return;
+      try { lan.server.close(); lan.server.closeAllConnections(); } catch {}
+      lan = null;
+    },
+    stop() { this.stopLan(); server.close(); },
     server,
   };
 }

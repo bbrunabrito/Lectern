@@ -7,3 +7,19 @@ Thumbs.db
 # ferramentas locais (skills do agente)
 .agents/
 skills-lock.json
+
+# build da página de teste da interface do celular
+mobile/dist-dev/
+
+# assinatura do APK release (segredos)
+mobile/android/keystore.properties
+*.jks
+
+# APK gerado pelo release (publicado no hosting, não versionado)
+hosting/*.apk
+
+.firebase/
+dist/
+
+# configuração local do agente (caminhos da máquina)
+.claude/

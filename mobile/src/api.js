@@ -1,0 +1,124 @@
+import { TelegramService } from '../../core/telegram.js';
+import { SyncService } from '../../core/sync.js';
+import { MobileStorage } from './adapters/storage.js';
+
+const DRIVE_UNAVAILABLE = () => Promise.reject(new Error('Google Drive indisponível no celular'));
+
+export function createMobileApi() {
+  const store = new MobileStorage();
+  const tg = new TelegramService({ store, maxParallel: 8, ahead: 3, senders: 4, patchMdat: true });
+  const sync = new SyncService(store);
+
+  const listeners = new Set();
+  const emit = (ev) => listeners.forEach((fn) => fn(ev));
+  tg.on('event', emit);
+
+  const api = {
+    state: async () => ({
+      base: '/sw-video',
+      hasCredentials: !!(store.getSecret('apiId') && store.getSecret('apiHash')),
+      hasSession: !!store.getSecret('session'),
+      settings: store.data.settings,
+      sync: store.data.sync,
+      library: store.data.library,
+    }),
+    saveCredentials: async (id, hash) => {
+      store.setSecret('apiId', id);
+      store.setSecret('apiHash', hash);
+      if (sync.signedIn) sync.sync().catch(() => {}); // sobe para a conta: o próximo aparelho não precisa digitar
+      return true;
+    },
+    hasTmdb: async () => !!store.getSecret('tmdb'),
+    setTmdbKey: async (k) => { const v = String(k || '').trim(); if (v) store.setSecret('tmdb', v); else store.delSecret('tmdb'); if (sync.signedIn) sync.sync().catch(() => {}); return !!v; },
+    tmdb: async (path) => {
+      const k = store.getSecret('tmdb');
+      if (!k) throw new Error('401');
+      const long = k.length > 60; // token v4 (Bearer) ou chave v3 (api_key)
+      const r = await fetch('https://api.themoviedb.org/3' + path + (long ? '' : (path.includes('?') ? '&' : '?') + 'api_key=' + encodeURIComponent(k)), long ? { headers: { Authorization: 'Bearer ' + k } } : {});
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    },
+    init: () => tg.init(),
+    login: () => tg.login(),
+    submit: async (kind, value) => tg.submit(kind, value),
+    logout: () => tg.logout(),
+    me: () => tg.me(),
+    listCourses: () => tg.listCourses(),
+    syncStatus: async () => store.data.sync,
+    syncSignIn: (email, password, create) => sync.signIn(email, password, !!create),
+    syncSignOut: () => sync.signOut(),
+    syncResetPassword: (email) => sync.resetPassword(email),
+    syncNow: () => sync.sync(),
+    setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
+    getComics: (courseId) => tg.getComics(courseId),
+    getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
+    getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
+    getFavorites: async () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])),
+    // aulas/filmes favoritos com título (do índice já guardado no aparelho), para a tela Início
+    getFavoriteLessons: async () => {
+      const out = [];
+      for (const [k, v] of Object.entries(store.data.favorites || {})) {
+        if (!v.on || !k.startsWith('l:')) continue;
+        const [, cid, lid] = k.split(':');
+        const it = ((store.data.lessons[cid] || {}).items || []).find((x) => String(x.id) === lid);
+        if (it) out.push({ courseId: cid, id: it.id, title: it.title, at: v.at || 0 });
+      }
+      return out.sort((a, b) => b.at - a.at);
+    },
+    setFavorite: async (key, on, title) => { (store.data.favorites ||= {})[String(key)] = { on: !!on, at: Date.now(), ...(title ? { t: String(title).slice(0, 160) } : {}) }; store.save(); return true; },
+    // quadrinhos favoritos (o título vai junto no favorito, para a tela Início)
+    getFavoriteComics: async () => Object.entries(store.data.favorites || {})
+      .filter(([k, v]) => v.on && k.startsWith('m:') && v.t)
+      .map(([k, v]) => { const [, cid, id] = k.split(':'); return { courseId: cid, id, title: v.t, at: v.at || 0 }; })
+      .sort((a, b) => b.at - a.at),
+    getComicProgress: async (courseId) => (store.data.comics || {})[String(courseId)] || {},
+    getStreak: async () => store.getStreak(),
+    getRecentComics: async () => Object.entries(store.data.comics || {}).flatMap(([cid, m]) => Object.entries(m || {}).filter(([, v]) => v && v.t).map(([id, v]) => ({ courseId: cid, id, title: v.t, page: v.page || 0, at: v.at || 0 }))).sort((x, y) => y.at - x.at).slice(0, 8),
+    setComicPage: async (courseId, itemId, page, pos, title) => {
+      const all = (store.data.comics ||= {});
+      (all[String(courseId)] ||= {})[String(itemId)] = { page, ...(pos > 0 ? { pos: Math.min(1, Number(pos)) } : {}), ...(title ? { t: String(title).slice(0, 120) } : {}), at: Date.now() };
+      store.touchDay();
+      store.save();
+      return true;
+    },
+    setLibrary: async (courseId, on) => tg.setLibrary(courseId, !!on),
+    setKind: async (courseId, kind) => tg.setKind(courseId, kind),
+    getLessons: (courseId, refresh, onPartial, shouldStop) => tg.getLessons(courseId, { refresh: !!refresh, onPartial, shouldStop }),
+    getMaterials: (courseId) => tg.getMaterials(courseId),
+    prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
+    getProgress: async () => store.getProgress(),
+    dismissCourse: async (courseId) => store.dismissCourse(courseId),
+    setProgress: async (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch),
+    getNote: async (courseId, lessonId) => store.getNote(courseId, lessonId),
+    setNote: async (courseId, lessonId, text) => store.setNote(courseId, lessonId, text),
+    setSettings: async (patch) => store.setSettings(patch),
+    openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
+    download: async (courseId, lessonId, name) => {
+      const msg = await tg.getMessage(courseId, lessonId);
+      const buf = await tg.client.downloadMedia(msg, {});
+      if (!buf) throw new Error('Falha ao baixar arquivo');
+      const blob = new Blob([buf]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name || `material_${lessonId}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return true;
+    },
+    driveStatus: async () => ({ connected: false, available: false, folders: [] }),
+    driveCourses: DRIVE_UNAVAILABLE,
+    driveSaveCredentials: DRIVE_UNAVAILABLE,
+    driveConnect: DRIVE_UNAVAILABLE,
+    driveDisconnect: DRIVE_UNAVAILABLE,
+    driveBrowse: DRIVE_UNAVAILABLE,
+    driveAddFolder: DRIVE_UNAVAILABLE,
+    driveRemoveFolder: DRIVE_UNAVAILABLE,
+    onEvent: (fn) => { listeners.add(fn); },
+  };
+
+  window.api = api;
+  return { api, store, tg, sync };
+}
