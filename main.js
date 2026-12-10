@@ -91,6 +91,7 @@ async function boot() {
   h('syncStatus', () => sync.status());
   h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
   h('syncSignOut', () => sync.signOut());
+  h('syncResetPassword', (email) => sync.resetPassword(email));
   h('syncNow', () => sync.sync());
   h('setHidden', (courseId, on) => store.setHidden(String(courseId), !!on));
   h('setLibrary', (courseId, on) => tg.setLibrary(String(courseId), !!on));

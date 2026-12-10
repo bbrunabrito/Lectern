@@ -27,6 +27,27 @@ const state = {
 let LANG = 'en';
 const t = (key, vars) => translate(LANG, key, vars);
 
+// App theme: kept on this computer only (light, dark or following the system).
+const themeMq = window.matchMedia('(prefers-color-scheme: light)');
+const getTheme = () => localStorage.getItem('lectern-theme') || 'dark';
+function applyTheme() {
+  const th = getTheme();
+  document.documentElement.dataset.theme = th === 'system' ? (themeMq.matches ? 'light' : 'dark') : th;
+}
+themeMq.addEventListener('change', applyTheme);
+applyTheme();
+const EMAIL_RE = /^\S+@\S+\.\S+$/;
+const EYE_SVG = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const eyeBtn = (id) => `<button type="button" class="eye" data-eye="${id}" title="${esc(t('acc.showPw'))}">${EYE_SVG}</button>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-eye]');
+  if (!b) return;
+  e.preventDefault();
+  const i = document.getElementById(b.dataset.eye);
+  i.type = i.type === 'password' ? 'text' : 'password';
+  i.focus();
+});
+
 // Fills every element marked with data-i18n* in the static HTML.
 function applyStatic() {
   document.documentElement.lang = LANG;
@@ -41,6 +62,8 @@ function applyStatic() {
     s.innerHTML = Object.entries(LANGS).map(([k, name]) => `<option value="${k}">${name}</option>`).join('');
     s.value = LANG;
   });
+  const ts = $('#themeSel');
+  if (ts) { ts.innerHTML = ['light', 'dark', 'system'].map((k) => `<option value="${k}">${esc(t('theme.' + k))}</option>`).join(''); ts.value = getTheme(); }
   if (state.me) $('#meName').textContent = (state.me.name || '').split(' ')[0] || t('menu.account');
 }
 
@@ -62,7 +85,10 @@ async function setLang(lang) {
   else renderPage();
   renderPromo();
 }
-document.addEventListener('change', (e) => { if (e.target.classList.contains('lang-select')) setLang(e.target.value); });
+document.addEventListener('change', (e) => {
+  if (e.target.classList.contains('lang-select')) setLang(e.target.value);
+  if (e.target.id === 'themeSel') { localStorage.setItem('lectern-theme', e.target.value); applyTheme(); }
+});
 
 function bindExternalLinks(root) {
   $$('[data-ext]', root).forEach((a) => a.onclick = (e) => { e.preventDefault(); api.openExternal(a.dataset.ext); });
@@ -174,7 +200,12 @@ async function boot() {
   startLogin();
 }
 
-function startLogin() { show('screen-login'); paneLogin('loginPhone'); api.login(); }
+function startLogin() {
+  show('screen-login');
+  if (!$('#phone').value) $('#phone').value = localStorage.getItem('lectern-phone') || ''; // remembered on this computer only
+  paneLogin('loginPhone');
+  api.login();
+}
 function paneLogin(id) {
   ['loginPhone', 'loginCode', 'loginPassword', 'loginWait'].forEach((p) => $('#' + p).classList.toggle('hidden', p !== id));
   const inp = $('#' + id + ' input'); if (inp) setTimeout(() => inp.focus(), 50);
@@ -249,7 +280,8 @@ $$('[data-submit]').forEach((b) => b.onclick = () => {
   const el = $(kind === 'phone' ? '#phone' : kind === 'code' ? '#code' : '#password');
   $('#loginErr').textContent = '';
   api.submit(kind, el.value.trim());
-  el.value = '';
+  if (kind === 'phone') localStorage.setItem('lectern-phone', el.value.trim()); // a wrong code or password must not erase the phone
+  else el.value = '';
   paneLogin('loginWait');
 });
 $$('#screen-login input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.closest('.pane').querySelector('[data-submit]').click(); }));
@@ -464,7 +496,9 @@ function renderHome() {
   if (prog.length) {
     html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.continue'))}</h2></div><div class="resume-row">${prog.slice(0, 3).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
   }
-  const recent = (prog.length ? prog.map((x) => x.c) : []).concat(list.filter((c) => !courseProgress(c).started)).slice(0, 6);
+  // the courses already shown in the "continue" row are not repeated in the grid below
+  const rest = prog.slice(3).map((x) => x.c).concat(list.filter((c) => !courseProgress(c).started));
+  const recent = (rest.length ? rest : list).slice(0, 6);
   html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
   html += recent.length ? `<div class="cgrid">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
   html += '</div>';
@@ -503,12 +537,16 @@ async function renderAccount() {
   let st = { signedIn: false };
   try { st = await api.syncStatus(); } catch {}
   const when = st.lastSync ? new Date(st.lastSync).toLocaleString(LANG) : t('acc.never');
+  const up = state.accMode === 'up';
   $('#content').innerHTML = st.signedIn
     ? `<p class="muted">${esc(t('acc.help'))}</p><p><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
        <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button></div>`
     : `<p class="muted">${esc(t('acc.help'))}</p>
-       <div style="display:grid;gap:8px;max-width:340px"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="current-password">
-       <div class="row" style="gap:8px"><button class="btn primary" id="accIn">${esc(t('acc.signin'))}</button><button class="btn" id="accNew">${esc(t('acc.create'))}</button></div></div>`;
+       <div class="acc-form"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username" value="${esc(state.accEmail || '')}">
+       <span class="pw"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="${up ? 'new-password' : 'current-password'}">${eyeBtn('accPass')}</span>
+       ${up ? `<span class="pw"><input id="accPass2" type="password" placeholder="${esc(t('acc.pass2'))}" autocomplete="new-password">${eyeBtn('accPass2')}</span>` : ''}
+       <div id="accErr" class="error"></div><div id="accOk" class="ok-note"></div>
+       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="accGo">${esc(t(up ? 'acc.create' : 'acc.signin'))}</button><button class="btn" id="accMode">${esc(t(up ? 'acc.have' : 'acc.create'))}</button>${up ? '' : `<button class="btn link" id="accForgot">${esc(t('acc.forgot'))}</button>`}</div></div>`;
   const run = async (btn, fn) => {
     btn.disabled = true;
     try { await fn(); toast(t('acc.ok')); await loadAfterSync(); }
@@ -521,10 +559,28 @@ async function renderAccount() {
     }
     btn.disabled = false;
   };
-  if ($('#accIn')) {
-    const creds = () => [$('#accEmail').value, $('#accPass').value];
-    $('#accIn').onclick = (e) => run(e.target, () => api.syncSignIn(...creds(), false));
-    $('#accNew').onclick = (e) => run(e.target, () => api.syncSignIn(...creds(), true));
+  if ($('#accGo')) {
+    const err = (key) => { $('#accOk').textContent = ''; $('#accErr').textContent = key ? t(key) : ''; return !key; };
+    $('#accEmail').oninput = (e) => { state.accEmail = e.target.value; };
+    $('#accGo').onclick = (e) => {
+      const email = $('#accEmail').value.trim(); const pass = $('#accPass').value;
+      if (!email || !pass) return err('acc.missing');
+      if (!EMAIL_RE.test(email)) return err('acc.emailBad');
+      if (up && pass.length < 6) return err('acc.weak');
+      if (up && pass !== $('#accPass2').value) return err('acc.mismatch');
+      err('');
+      run(e.currentTarget, () => api.syncSignIn(email, pass, up));
+    };
+    $('#accMode').onclick = () => { state.accMode = up ? 'in' : 'up'; renderAccount(); };
+    if ($('#accForgot')) $('#accForgot').onclick = async (e) => {
+      const email = $('#accEmail').value.trim();
+      if (!EMAIL_RE.test(email)) return err('acc.forgotNeedEmail');
+      err(''); e.currentTarget.disabled = true;
+      try { await api.syncResetPassword(email); $('#accOk').textContent = t('acc.forgotSent', { email }); }
+      catch (ex) { $('#accErr').textContent = t('acc.err', { msg: ex.message }); }
+      if ($('#accForgot')) $('#accForgot').disabled = false;
+    };
+    $$('.acc-form input').forEach((i) => i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') $('#accGo').click(); }));
   }
   if ($('#accSync')) $('#accSync').onclick = (e) => run(e.target, () => api.syncNow());
   if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); renderAccount(); };

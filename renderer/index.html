@@ -45,7 +45,7 @@
       </div>
       <div id="loginPassword" class="pane hidden">
         <p class="muted"><span data-i18n="login.twoStep"></span> <span id="pwHint"></span></p>
-        <label><span data-i18n="login.password"></span><input id="password" type="password"></label>
+        <label><span data-i18n="login.password"></span><span class="pw"><input id="password" type="password"><button type="button" class="eye" data-eye="password" data-i18n-title="acc.showPw"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
         <button class="btn primary" data-submit="password" data-i18n="login.signIn"></button>
       </div>
       <div id="loginWait" class="pane hidden"><p class="muted" data-i18n="login.connecting"></p></div>
@@ -81,6 +81,7 @@
           <div id="userMenu" class="menu hidden">
             <div id="meFull" class="menu-title"></div>
             <label class="menu-lang"><span data-i18n="lang.label"></span><select class="lang-select"></select></label>
+            <label class="menu-lang"><span data-i18n="theme.label"></span><select id="themeSel"></select></label>
             <label class="check"><input type="checkbox" id="optGroups"> <span data-i18n="menu.groups"></span></label>
             <button class="menu-item" data-go="account" data-i18n="menu.account2"></button>
             <button class="menu-item" data-go="library" data-i18n="menu.library"></button>

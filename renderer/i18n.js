@@ -8,6 +8,20 @@ const LANGS = { en: 'English', es: 'Español', 'pt-BR': 'Português (Brasil)' };
 
 const STRINGS = {
   en: {
+    'theme.label': 'Theme',
+    'theme.light': 'Light',
+    'theme.dark': 'Dark',
+    'theme.system': 'System',
+    'acc.pass2': 'Repeat password',
+    'acc.forgot': 'Forgot my password',
+    'acc.forgotNeedEmail': 'Type your email to get the link.',
+    'acc.forgotSent': 'We sent a link to {email}. Check your spam folder too.',
+    'acc.emailBad': 'Check the email address.',
+    'acc.weak': 'The password needs at least 6 characters.',
+    'acc.mismatch': 'The passwords do not match.',
+    'acc.missing': 'Type your email and password.',
+    'acc.have': 'I already have an account',
+    'acc.showPw': 'Show or hide password',
     'lang.label': 'Language',
 
     // Telegram setup and sign-in
@@ -260,6 +274,20 @@ const STRINGS = {
   },
 
   es: {
+    'theme.label': 'Tema',
+    'theme.light': 'Claro',
+    'theme.dark': 'Oscuro',
+    'theme.system': 'Sistema',
+    'acc.pass2': 'Repite la contraseña',
+    'acc.forgot': 'Olvidé mi contraseña',
+    'acc.forgotNeedEmail': 'Escribe tu correo para recibir el enlace.',
+    'acc.forgotSent': 'Enviamos un enlace a {email}. Revisa también el spam.',
+    'acc.emailBad': 'Revisa el correo escrito.',
+    'acc.weak': 'La contraseña necesita al menos 6 caracteres.',
+    'acc.mismatch': 'Las contraseñas no coinciden.',
+    'acc.missing': 'Escribe tu correo y contraseña.',
+    'acc.have': 'Ya tengo cuenta',
+    'acc.showPw': 'Mostrar u ocultar la contraseña',
     'lang.label': 'Idioma',
     'setup.title': 'Conectar a Telegram',
     'setup.intro': 'Para acceder a tu cuenta, Telegram exige credenciales propias de la API (gratis, toma unos 2 minutos):',
@@ -498,6 +526,20 @@ const STRINGS = {
   },
 
   'pt-BR': {
+    'theme.label': 'Tema',
+    'theme.light': 'Claro',
+    'theme.dark': 'Escuro',
+    'theme.system': 'Sistema',
+    'acc.pass2': 'Repita a senha',
+    'acc.forgot': 'Esqueci minha senha',
+    'acc.forgotNeedEmail': 'Digite seu e-mail para receber o link.',
+    'acc.forgotSent': 'Enviamos um link para {email}. Confira também o spam.',
+    'acc.emailBad': 'Confira o e-mail digitado.',
+    'acc.weak': 'A senha precisa de pelo menos 6 caracteres.',
+    'acc.mismatch': 'As senhas não são iguais.',
+    'acc.missing': 'Digite e-mail e senha.',
+    'acc.have': 'Já tenho conta',
+    'acc.showPw': 'Mostrar ou ocultar a senha',
     'lang.label': 'Idioma',
     'setup.title': 'Conectar ao Telegram',
     'setup.intro': 'Para acessar sua conta, o Telegram exige credenciais próprias da API (grátis, leva uns 2 minutos):',
