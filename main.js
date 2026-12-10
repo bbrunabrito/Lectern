@@ -4,6 +4,7 @@ const fs = require('fs');
 const { Store } = require('./src/store');
 const { TelegramService } = require('./src/telegram');
 const { createMediaServer } = require('./src/server');
+const { DlnaCast } = require('./src/cast');
 const { DriveService, isDriveId } = require('./src/drive');
 const { SyncService } = require('./core/sync');
 const { APP_NAME, resolveLang } = require('./renderer/i18n');
@@ -22,7 +23,7 @@ const { APP_NAME, resolveLang } = require('./renderer/i18n');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, store, tg, sync, drive, media, mediaBase = '';
+let win, store, tg, sync, drive, media, cast, mediaBase = '';
 
 function send(ev) {
   if (win && !win.isDestroyed()) win.webContents.send('event', ev);
@@ -67,6 +68,7 @@ async function boot() {
   drive.on('event', send);
   media = createMediaServer(tg, drive);
   mediaBase = await media.start();
+  cast = new DlnaCast();
 
   const h = (name, fn) => ipcMain.handle(name, async (_e, ...args) => {
     try { return { ok: true, data: await fn(...args) }; }
@@ -143,6 +145,29 @@ async function boot() {
       for (let i = 0; i < 3; i++) { if ((a[i] || 0) > (b[i] || 0)) return { name: String(d.version), url: String(d.url || ''), notes: String(d.notes || '') }; if ((a[i] || 0) < (b[i] || 0)) break; }
     } catch { /* sem rede: sem aviso */ }
     return null;
+  });
+  // Transmitir para a TV (DLNA): o vídeo só fica acessível na rede local enquanto se transmite.
+  h('castDiscover', () => cast.discover());
+  h('castPlay', async (deviceId, courseId, lessonId, title, start) => {
+    const dev = cast.device(String(deviceId));
+    const base = await media.startLan(dev.localIp);
+    const fromDrive = isDriveId(courseId);
+    const { mime } = await (fromDrive ? drive : tg).getMediaInfo(courseId, fromDrive ? String(lessonId) : Number(lessonId));
+    const url = `${base}/v/${encodeURIComponent(courseId)}/${encodeURIComponent(lessonId)}/video.mp4`;
+    return cast.load(dev.id, url, { title: String(title || 'Lectern'), mime, start: Number(start) || 0 });
+  });
+  h('castControl', (deviceId, action, value) => {
+    const id = String(deviceId);
+    if (action === 'pause') return cast.pause(id);
+    if (action === 'resume') return cast.resume(id);
+    if (action === 'seek') return cast.seek(id, Number(value) || 0);
+    throw new Error('Unknown cast action');
+  });
+  h('castStatus', (deviceId) => cast.status(String(deviceId)));
+  h('castStop', async (deviceId) => {
+    try { await cast.stop(String(deviceId)); } catch { /* TV já desligada ou fora da rede */ }
+    media.stopLan();
+    return true;
   });
   h('openExternal', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
   h('download', async (courseId, lessonId, suggested) => {

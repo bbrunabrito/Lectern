@@ -9,6 +9,7 @@ const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic } 
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
+const { DlnaCast, parseDevice, toClock, fromClock } = require('../src/cast');
 const { DriveService } = require('../src/drive');
 const { isIndexText, parseIndex, lessonTag } = require('../core/course-index');
 const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection } = require('../core/movies');
@@ -200,6 +201,59 @@ function get(url, headers = {}) {
     });
   }
 
+
+  await ok('transmitir: servidor da rede usa token próprio, só serve vídeo e fecha ao parar', async () => {
+    const lanBase = await srv.startLan('127.0.0.1');
+    assert.notStrictEqual(lanBase.split('/').pop(), base.split('/').pop(), 'token deveria ser outro');
+    const r = await get(`${lanBase}/v/c1/7/video.mp4`, { Range: 'bytes=100-' });
+    assert.strictEqual(r.status, 206);
+    assert.ok(r.body.equals(DATA.subarray(100)), 'pedido aberto vai até o fim do arquivo');
+    assert.strictEqual(r.headers['transfermode.dlna.org'], 'Streaming');
+    assert.ok(/DLNA\.ORG_OP=01/.test(r.headers['contentfeatures.dlna.org']));
+    const lanOrigin = lanBase.slice(0, lanBase.lastIndexOf('/'));
+    assert.strictEqual((await get(`${lanOrigin}/${base.split('/').pop()}/v/c1/7`)).status, 404, 'token local não vale na rede');
+    assert.strictEqual((await get(`${lanBase}/t/c1/7`)).status, 404, 'só vídeo');
+    assert.strictEqual((await get(url, { Range: 'bytes=0-9' })).headers['transfermode.dlna.org'], undefined);
+    srv.stopLan();
+    await assert.rejects(get(`${lanBase}/v/c1/7`));
+  });
+
+  await ok('transmitir: fala DLNA com a TV (descrição, tocar, posição, avançar)', async () => {
+    const calls = [];
+    const tv = http.createServer((req, res) => {
+      if (req.url === '/desc.xml') return res.end(`<root><device><friendlyName>TV da Sala &amp; Cia</friendlyName><UDN>uuid:tv-1</UDN><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/rc</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>ctl/av</controlURL></service></serviceList></device></root>`);
+      let body = '';
+      req.on('data', (c) => { body += c; }).on('end', () => {
+        const action = /#(\w+)"/.exec(req.headers.soapaction)[1];
+        calls.push({ url: req.url, action, body });
+        if (action === 'Seek' && /9:99:99/.test(body)) { res.writeHead(500); return res.end('<s:Fault><errorDescription>Seek mode not supported</errorDescription></s:Fault>'); }
+        const out = action === 'GetTransportInfo' ? '<CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState>'
+          : action === 'GetPositionInfo' ? '<TrackDuration>1:02:03</TrackDuration><RelTime>0:01:05</RelTime>' : '';
+        res.end(`<s:Envelope><s:Body><u:${action}Response>${out}</u:${action}Response></s:Body></s:Envelope>`);
+      });
+    });
+    await new Promise((r) => tv.listen(0, '127.0.0.1', r));
+    const loc = `http://127.0.0.1:${tv.address().port}/desc.xml`;
+    const dev = parseDevice(await (await fetch(loc)).text(), loc);
+    assert.strictEqual(dev.name, 'TV da Sala & Cia');
+    assert.strictEqual(dev.av.url, `http://127.0.0.1:${tv.address().port}/ctl/av`);
+    const cast = new DlnaCast();
+    cast.devices.set('tv', { id: 'tv', name: dev.name, av: dev.av, localIp: '127.0.0.1' });
+    await cast.load('tv', 'http://192.168.0.5:1234/tok/v/c1/7/video.mp4?a=1&b=2', { title: 'Aula <1>', mime: 'video/mp4' });
+    assert.deepStrictEqual(calls.map((c) => c.action), ['Stop', 'SetAVTransportURI', 'Play']);
+    assert.ok(calls[1].body.includes('<CurrentURI>http://192.168.0.5:1234/tok/v/c1/7/video.mp4?a=1&amp;b=2</CurrentURI>'));
+    assert.ok(calls[1].body.includes('&lt;dc:title&gt;Aula &amp;lt;1&amp;gt;&lt;/dc:title&gt;'), 'metadados escapados duas vezes');
+    assert.deepStrictEqual(await cast.status('tv'), { state: 'paused', pos: 65, dur: 3723 });
+    await cast.seek('tv', 3725);
+    assert.ok(calls.at(-1).body.includes('<Target>1:02:05</Target>'));
+    await assert.rejects(cast._soap('tv', 'Seek', { Unit: 'REL_TIME', Target: '9:99:99' }), /Seek mode not supported/);
+    assert.throws(() => cast.device('outra'), /TV not found/);
+    assert.strictEqual(toClock(59), '0:00:59');
+    assert.strictEqual(fromClock('NOT_IMPLEMENTED'), 0);
+    tv.close(); tv.closeAllConnections();
+  });
 
   await ok('stream: pedaços em cache não são baixados de novo', async () => {
     let calls = 0;

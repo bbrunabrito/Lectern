@@ -105,6 +105,7 @@ const I = {
   lock: '<svg viewBox="0 0 24 24" style="stroke-width:2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M18 6 9 12l9 6zM6 6v12"/></svg>',
   pip: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></svg>',
+  cast: '<svg viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><path d="M3 20h.01"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>',
   close: '<svg viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   folder: '<svg viewBox="0 0 24 24" style="width:44px;height:44px;stroke-width:1.4"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -336,6 +337,7 @@ function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q
 const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account' };
 // Leaving the course page turns the player off (otherwise it keeps playing hidden).
 function stopPlayer() {
+  if (cast) stopCast(); // sem a página do curso não há como controlar a TV
   saveNow();
   if (!video) return;
   try { video.pause(); video.removeAttribute('src'); video.load(); } catch {}
@@ -823,6 +825,7 @@ function renderCourse() {
           <span class="sep"></span>
           <label class="check"><input type="checkbox" id="chkAuto"> ${esc(t('course.autoNext'))}</label>
           ${document.pictureInPictureEnabled ? `<button class="btn small" id="btnPip" title="${esc(t('course.pipTitle'))}">${I.pip} ${esc(t('course.pip'))}</button>` : ''}
+          <button class="btn small" id="btnCast" title="${esc(t('cast.btnTitle'))}">${I.cast} ${esc(t('cast.btn'))}</button>
           <select id="rate" title="${esc(t('course.speed'))}">${[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => `<option value="${r}">${r}x</option>`).join('')}</select>
         </div>
         <div class="ctabs"><div class="tab ${v.tab === 'overview' ? 'active' : ''}" data-tab="overview">${esc(t('tab.overview'))}</div><div class="tab ${v.tab === 'notes' ? 'active' : ''}" data-tab="notes">${esc(t('tab.notes'))}</div><div class="tab ${v.tab === 'files' ? 'active' : ''}" data-tab="files" id="tabFiles">${esc(t('tab.files'))}</div><div class="tab ${v.tab === 'more' ? 'active' : ''}" data-tab="more">${esc(t('tab.more'))}</div></div>
@@ -846,6 +849,8 @@ function renderCourse() {
   $('#btnDone').onclick = toggleDone;
   $('#btnNext').onclick = () => step(1);
   $('#btnPrev').onclick = () => step(-1);
+  $('#btnCast').onclick = () => (cast ? stopCast() : openCastMenu());
+  renderCast();
   // Miniatura flutuante (picture-in-picture): fica por cima das outras janelas.
   if ($('#btnPip')) $('#btnPip').onclick = async () => {
     try {
@@ -979,7 +984,8 @@ function playLesson(id, autoplay, keepVideo) {
     video.playbackRate = Number(state.settings.rate || 1);
     const resumeAt = p.pos && !p.done && p.dur && p.pos < p.dur - 8 ? p.pos : 0;
     video.onloadedmetadata = () => { if (resumeAt > 3) video.currentTime = resumeAt; video.playbackRate = Number(state.settings.rate || 1); };
-    if (autoplay) video.play().catch(() => {});
+    if (cast) startCast({ id: cast.id, name: cast.name }, resumeAt); // transmitindo: a aula nova vai para a TV
+    else if (autoplay) video.play().catch(() => {});
     if (v.lessons[idx + 1]) setTimeout(() => prefetch(v.lessons[idx + 1].id), 4000); // warm up the next lesson
   }
   renderTab(); renderOutline();
@@ -1034,6 +1040,137 @@ async function renderTab() {
   }
 }
 
+// ---------- transmitir para a TV (DLNA)
+// Enquanto transmite, o vídeo local fica pausado e a TV busca o arquivo direto do app, na rede local.
+let cast = null; // { id, name, state, pos, dur, lessonId, timer, fails, played, lastSave }
+const fmtClock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + ':' + String(x).padStart(2, '0'); };
+
+function closeCastMenu() { const m = $('#castMenu'); if (m) m.remove(); document.removeEventListener('mousedown', closeCastMenuOutside, true); }
+function closeCastMenuOutside(e) { if (!e.target.closest('#castMenu') && !e.target.closest('#btnCast')) closeCastMenu(); }
+
+async function openCastMenu() {
+  if ($('#castMenu')) return closeCastMenu();
+  const menu = document.createElement('div');
+  menu.id = 'castMenu'; menu.className = 'cast-menu';
+  $('#btnCast').parentElement.appendChild(menu);
+  document.addEventListener('mousedown', closeCastMenuOutside, true);
+  const search = async () => {
+    menu.innerHTML = `<div class="cast-msg"><span class="spinner"></span>${esc(t('cast.searching'))}</div>`;
+    let list = [];
+    try { list = await api.castDiscover(); } catch {}
+    if (!menu.isConnected) return;
+    menu.innerHTML = list.length
+      ? `<div class="menu-title">${esc(t('cast.pick'))}</div>${list.map((d) => `<button class="menu-item" data-cast="${esc(d.id)}">${esc(d.name)}</button>`).join('')}`
+      : `<div class="cast-msg">${esc(t('cast.none'))}</div><button class="menu-item" id="castRetry">${esc(t('cast.retry'))}</button>`;
+    if ($('#castRetry')) $('#castRetry').onclick = search;
+    $$('[data-cast]', menu).forEach((b) => b.onclick = () => { const d = list.find((x) => x.id === b.dataset.cast); closeCastMenu(); startCast(d); });
+  };
+  search();
+}
+
+// Começa (ou troca de aula) na TV, a partir de onde o vídeo local estava.
+async function startCast(dev, startAt) {
+  const v = state.view; const l = curLesson(); if (!l || !video) return;
+  const p = (state.progress[v.course.id] || {})[l.id] || {};
+  const start = startAt != null ? startAt : (video.currentTime || (p.pos && !p.done ? p.pos : 0));
+  try { video.pause(); } catch {}
+  if (cast) clearInterval(cast.timer);
+  cast = { id: dev.id, name: dev.name, state: 'loading', pos: start, dur: video.duration || p.dur || l.duration || 0, lessonId: l.id, fails: 0, stops: 0, since: Date.now(), played: false, lastSave: 0, timer: null };
+  renderCast();
+  try {
+    await api.castPlay(dev.id, l.courseId, String(l.id), nice(l.title), start);
+  } catch (e) {
+    if (cast && cast.lessonId === l.id) { toast(t('cast.failed', { msg: e.message }), 7000); stopCast(); }
+    return;
+  }
+  if (!cast || cast.lessonId !== l.id) return;
+  cast.timer = setInterval(pollCast, 2000);
+}
+
+async function pollCast() {
+  const c = cast; if (!c) return;
+  let s;
+  try { s = await api.castStatus(c.id); } catch {
+    if (cast === c && ++c.fails >= 4) { toast(t('cast.lost', { name: c.name }), 6000); stopCast(); }
+    return;
+  }
+  if (cast !== c) return;
+  c.fails = 0;
+  // A TV parou sozinha depois de tocar até perto do fim: a aula acabou.
+  if (s.state === 'stopped' && c.played && c.dur && c.pos >= c.dur - 8) {
+    setDone(true);
+    const v = state.view; const i = v.lessons.findIndex((l) => l.id === v.current);
+    if (state.settings.autoNext && v.lessons[i + 1]) step(1, true); else stopCast();
+    return;
+  }
+  // Parada no meio (controle remoto da TV, ou outro app assumiu a tela): encerra a transmissão.
+  // Duas leituras seguidas, porque algumas TVs passam por "parado" ao avançar/voltar.
+  if (s.state === 'stopped' && c.played) { if (++c.stops >= 2) stopCast(); return; }
+  c.stops = 0;
+  // A TV recebeu o endereço mas não começou a tocar: formato que ela não suporta.
+  if (!c.played && s.state === 'stopped' && Date.now() - c.since > 30000) { toast(t('cast.unsupported'), 8000); stopCast(); return; }
+  c.state = s.state;
+  if (s.state === 'playing') c.played = true;
+  if (s.state !== 'stopped') { if (s.dur) c.dur = s.dur; if (s.pos || c.played) c.pos = s.pos; }
+  if (c.played && Date.now() - c.lastSave > 5000) saveNow();
+  const p = (state.progress[state.view.course.id] || {})[c.lessonId] || {};
+  if (!p.done && c.dur && c.pos / c.dur > 0.92) setDone(true);
+  renderCast();
+}
+
+function stopCast() {
+  const c = cast; if (!c) return;
+  clearInterval(c.timer);
+  if (c.played) saveNow();
+  cast = null;
+  api.castStop(c.id).catch(() => {}); // também fecha o acesso ao vídeo pela rede
+  if (video && c.played && c.pos > 0 && state.view && state.view.current === c.lessonId) { try { video.currentTime = c.pos; } catch {} }
+  renderCast();
+}
+
+function castSeek(sec) {
+  const c = cast; if (!c || !c.dur) return;
+  c.pos = Math.max(0, Math.min(c.dur - 2, sec));
+  api.castControl(c.id, 'seek', c.pos).catch(() => {});
+  renderCast();
+}
+function castToggle() {
+  const c = cast; if (!c) return;
+  const pause = c.state === 'playing';
+  c.state = pause ? 'paused' : 'playing';
+  api.castControl(c.id, pause ? 'pause' : 'resume').catch(() => {});
+  renderCast();
+}
+
+// Painel por cima do player com os controles da TV.
+function renderCast() {
+  const box = $('.player'); const btn = $('#btnCast');
+  if (btn) btn.classList.toggle('primary', !!cast);
+  let ov = $('#castOv');
+  if (!cast || !box) { if (ov) ov.remove(); return; }
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'castOv'; ov.className = 'cast-ov';
+    ov.innerHTML = `<div class="cast-ico">${I.cast}</div><div class="cast-name"></div><div class="cast-state muted"></div>
+      <input type="range" class="cast-seek" min="0" max="1000" value="0">
+      <div class="cast-time muted tiny"></div>
+      <div class="cast-btns"><button class="btn small" data-c="back">−10s</button><button class="btn small primary" data-c="toggle"></button><button class="btn small" data-c="fwd">+10s</button><button class="btn small" data-c="stop">${esc(t('cast.stop'))}</button></div>`;
+    box.appendChild(ov);
+    const sk = $('.cast-seek', ov);
+    sk.onpointerdown = () => { sk.dragging = true; };
+    sk.onchange = () => { sk.dragging = false; if (cast && cast.dur) castSeek((sk.value / 1000) * cast.dur); };
+    $$('[data-c]', ov).forEach((b) => b.onclick = () => {
+      const a = b.dataset.c;
+      if (a === 'stop') stopCast(); else if (a === 'toggle') castToggle(); else if (cast) castSeek(cast.pos + (a === 'fwd' ? 10 : -10));
+    });
+  }
+  $('.cast-name', ov).textContent = t('cast.to', { name: cast.name });
+  $('.cast-state', ov).textContent = cast.state === 'loading' || !cast.played ? t('cast.loading') : '';
+  $('[data-c="toggle"]', ov).textContent = cast.state === 'playing' ? t('cast.pause') : t('cast.play');
+  $('.cast-time', ov).textContent = `${fmtClock(cast.pos)} / ${cast.dur ? fmtClock(cast.dur) : '--:--'}`;
+  const sk = $('.cast-seek', ov);
+  if (!sk.dragging) sk.value = cast.dur ? Math.round((cast.pos / cast.dur) * 1000) : 0;
+}
+
 // ---------- progress
 function onTime() {
   const v = state.view; if (!v || v.type !== 'course' || !video) return;
@@ -1044,10 +1181,13 @@ function onTime() {
 }
 
 function saveNow() {
-  const v = state.view; if (!v || v.type !== 'course' || !video || !video.duration || !v.current) return;
+  const v = state.view; if (!v || v.type !== 'course' || !video || !v.current) return;
+  // Transmitindo: quem sabe a posição é a TV (o vídeo local está parado).
+  if (cast) { if (cast.lessonId !== v.current || !cast.played || !cast.dur) return; cast.lastSave = Date.now(); }
+  else if (!video.duration) return;
   lastSave = Date.now();
   const id = v.current, cid = v.course.id;
-  const patch = { pos: Math.floor(video.currentTime), dur: Math.floor(video.duration) };
+  const patch = cast ? { pos: Math.floor(cast.pos), dur: Math.floor(cast.dur) } : { pos: Math.floor(video.currentTime), dur: Math.floor(video.duration) };
   const c = (state.progress[cid] ||= {});
   c[id] = { ...(c[id] || {}), ...patch, updated: Date.now() };
   state.last = { courseId: cid, lessonId: id };
@@ -1082,6 +1222,12 @@ document.addEventListener('keydown', (e) => {
   if (!v || v.type !== 'course' || !video) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox') return;
   const k = e.key.toLowerCase();
+  if (cast) { // transmitindo: os atalhos controlam a TV
+    if (k === ' ') { e.preventDefault(); castToggle(); }
+    else if (k === 'arrowright' || k === 'l') castSeek(cast.pos + 10); else if (k === 'arrowleft' || k === 'j') castSeek(cast.pos - 10);
+    else if (k === 'n') step(1); else if (k === 'p') step(-1);
+    return;
+  }
   const seek = (s) => { video.currentTime = Math.max(0, Math.min(video.duration || 1e9, video.currentTime + s)); };
   const setRate = async (r) => { r = Math.max(0.5, Math.min(3, Math.round(r * 100) / 100)); video.playbackRate = r; state.settings = await api.setSettings({ rate: r }); const sel = $('#rate'); if (sel) sel.value = [0.75, 1, 1.25, 1.5, 1.75, 2].includes(r) ? String(r) : sel.value; toast(t('toast.speed', { r }), 900); };
   if (k === ' ') { e.preventDefault(); video.paused ? video.play() : video.pause(); }

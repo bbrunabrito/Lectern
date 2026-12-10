@@ -50,5 +50,10 @@ contextBridge.exposeInMainWorld('api', {
   driveBrowse: (where) => call('driveBrowse', where),
   driveAddFolder: (id, name) => call('driveAddFolder', id, name),
   driveRemoveFolder: (id) => call('driveRemoveFolder', id),
+  castDiscover: () => call('castDiscover'),
+  castPlay: (deviceId, courseId, lessonId, title, start) => call('castPlay', deviceId, courseId, lessonId, title, start),
+  castControl: (deviceId, action, value) => call('castControl', deviceId, action, value),
+  castStatus: (deviceId) => call('castStatus', deviceId),
+  castStop: (deviceId) => call('castStop', deviceId),
   onEvent: (fn) => ipcRenderer.on('event', (_e, ev) => fn(ev)),
 });
