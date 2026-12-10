@@ -8,6 +8,7 @@ const LANGS = { en: 'English', es: 'Español', 'pt-BR': 'Português (Brasil)' };
 
 const STRINGS = {
   en: {
+    'lib.asLibrary': 'Movies/Series library',
     'theme.label': 'Theme',
     'theme.light': 'Light',
     'theme.dark': 'Dark',
@@ -291,6 +292,7 @@ const STRINGS = {
   },
 
   es: {
+    'lib.asLibrary': 'Biblioteca de películas/series',
     'theme.label': 'Tema',
     'theme.light': 'Claro',
     'theme.dark': 'Oscuro',
@@ -560,6 +562,7 @@ const STRINGS = {
   },
 
   'pt-BR': {
+    'lib.asLibrary': 'Biblioteca de filmes/séries',
     'theme.label': 'Tema',
     'theme.light': 'Claro',
     'theme.dark': 'Escuro',

@@ -385,3 +385,23 @@ textarea { width: 100%; min-height: 180px; resize: vertical; background: var(--s
 .acc-form { display: grid; gap: 8px; max-width: 340px; }
 .acc-form .error:empty, .ok-note:empty { display: none; }
 .ok-note { color: var(--ok); font-size: 13px; }
+
+/* ---------- review fixes: contrast, focus, motion, small text */
+:root[data-theme="light"] { --muted: #5B6174; --faint: #6B7185; }
+:focus-visible { outline: 2px solid var(--accent-h); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+.week .d { font-size: 12px; }
+.stat span { font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner), *:not(.spinner)::before, *:not(.spinner)::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* ---------- libraries and account screens */
+.lib-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; max-width: 760px; }
+.lib-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+.lib-av { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; font-weight: 800; color: #fff; }
+.lib-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-row .check { flex: none; font-size: 13px; }
+.acc-card { max-width: 440px; display: flex; flex-direction: column; gap: 6px; }
+.acc-card p { margin: 0 0 8px; }
+.dot-ok { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 8px; box-shadow: 0 0 0 4px #1fbf9f26; }

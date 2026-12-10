@@ -53,7 +53,7 @@ function applyStatic() {
   document.documentElement.lang = LANG;
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
-  $$('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+  $$('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); if (el.tagName === 'BUTTON' && !el.textContent.trim()) el.setAttribute('aria-label', el.title); });
   $$('[data-i18n-html]').forEach((el) => {
     el.innerHTML = t(el.dataset.i18nHtml, { link: '<a href="#" data-ext="https://my.telegram.org/apps">my.telegram.org/apps</a>' });
   });
@@ -541,15 +541,15 @@ async function renderAccount() {
   try { st = await api.syncStatus(); } catch {}
   const when = st.lastSync ? new Date(st.lastSync).toLocaleString(LANG) : t('acc.never');
   const up = state.accMode === 'up';
-  $('#content').innerHTML = st.signedIn
-    ? `<p class="muted">${esc(t('acc.help'))}</p><p><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
+  $('#content').innerHTML = '<div class="card acc-card">' + (st.signedIn
+    ? `<p class="muted">${esc(t('acc.help'))}</p><p><span class="dot-ok"></span><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
        <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button></div>`
     : `<p class="muted">${esc(t('acc.help'))}</p>
        <div class="acc-form"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username" value="${esc(state.accEmail || '')}">
        <span class="pw"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="${up ? 'new-password' : 'current-password'}">${eyeBtn('accPass')}</span>
        ${up ? `<span class="pw"><input id="accPass2" type="password" placeholder="${esc(t('acc.pass2'))}" autocomplete="new-password">${eyeBtn('accPass2')}</span>` : ''}
        <div id="accErr" class="error"></div><div id="accOk" class="ok-note"></div>
-       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="accGo">${esc(t(up ? 'acc.create' : 'acc.signin'))}</button><button class="btn" id="accMode">${esc(t(up ? 'acc.have' : 'acc.create'))}</button>${up ? '' : `<button class="btn link" id="accForgot">${esc(t('acc.forgot'))}</button>`}</div></div>`;
+       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="accGo">${esc(t(up ? 'acc.create' : 'acc.signin'))}</button><button class="btn" id="accMode">${esc(t(up ? 'acc.have' : 'acc.create'))}</button>${up ? '' : `<button class="btn link" id="accForgot">${esc(t('acc.forgot'))}</button>`}</div></div>`) + '</div>';
   const run = async (btn, fn) => {
     btn.disabled = true;
     try { await fn(); toast(t('acc.ok')); await loadAfterSync(); }
@@ -597,8 +597,8 @@ async function loadAfterSync() {
 // ---------- Libraries (movie/series channels without a course index)
 function renderLibrary() {
   const chans = state.courses.filter((c) => c.source !== 'drive');
-  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div style="display:flex;gap:18px;align-items:center;padding:8px 0"><label class="check" style="display:flex;gap:10px"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(nice(c.title))}</span></label><label class="check" style="display:flex;gap:6px"><input type="checkbox" data-comic="${esc(c.id)}" ${c.kind === 'comic' ? 'checked' : ''}> <span class="muted">${esc(t('comics.label'))}</span></label></div>`).join('');
-  $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p>${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}`;
+  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div class="lib-row"><span class="lib-av" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}</span><span class="lib-name">${esc(nice(c.title))}</span><label class="check"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(t('lib.asLibrary'))}</span></label><label class="check"><input type="checkbox" data-comic="${esc(c.id)}" ${c.kind === 'comic' ? 'checked' : ''}> <span>${esc(t('comics.label'))}</span></label></div>`).join('');
+  $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p><div class="lib-list">${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}</div>`;
   $$('#content [data-comic]').forEach((el) => el.onchange = async () => {
     const c = state.courses.find((x) => x.id === el.dataset.comic);
     await api.setKind(el.dataset.comic, el.checked ? 'comic' : 'course');
@@ -917,7 +917,7 @@ function renderOutline() {
         const active = l.id === v.current;
         return head + `<div class="lesson ${active ? 'active' : ''} ${p.done ? 'done' : ''} ${l.blocked ? 'locked' : ''}" data-id="${esc(l.id)}" ${l.blocked ? `title="${esc(t('ol.blockedTitle'))}"` : ''}>
           <div class="st">${p.done ? I.check : l.blocked ? I.lock : active ? I.play : I.dot}</div>
-          <div class="lt"><b>${esc(nice(l.title))}</b><small>${l.blocked ? esc(t('ol.blocked')) : fmtDur(l.duration)}${part > 2 ? `<span class="mini"><i style="width:${part}%"></i></span>` : ''}</small></div></div>${favBtn('l:' + (l.courseId || v.course.id) + ':' + l.id)}</div>`;
+          <div class="lt"><b>${esc(nice(l.title))}</b><small>${l.blocked ? esc(t('ol.blocked')) : fmtDur(l.duration)}${part > 2 ? `<span class="mini"><i style="width:${part}%"></i></span>` : ''}</small></div>${favBtn('l:' + (l.courseId || v.course.id) + ':' + l.id)}</div>`;
       }).join('') + '</div>';
     }
     html += '</div>';
