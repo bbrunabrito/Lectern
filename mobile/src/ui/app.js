@@ -1,5 +1,5 @@
 import { mt } from './i18n-mobile.js';
-import { tmdbInfo, tmdbGenres, enrich, showName, loadTv } from './tmdb.js';
+import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
@@ -27,7 +27,7 @@ const root = document.getElementById('app');
 
 const state = {
   hasTmdb: false,
-  lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '' },
+  lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' },
   base: '/sw-video',
   lang: 'pt',
   settings: {},
@@ -1058,11 +1058,15 @@ function renderCourseDetail() {
   const lst = state.lessonStatus || '';
   if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
   const f = state.lessonFilter;
+  // gêneros do TMDB, sem repetir os que já aparecem como seções (abas) do canal
+  const secNorm = new Set(sections.map(norm));
+  const genreOpts = state.hasTmdb ? tmdbGenres().filter((g) => !secNorm.has(norm(g))) : [];
   const years = isFilm ? [...new Set(state.lessons.map((l) => lessonInfo(l).year).filter(Boolean))].sort((a, b) => b - a) : [];
   if (isFilm) {
     if (f.lang) visible = visible.filter((l) => lessonInfo(l).lang === f.lang);
     if (f.q) visible = visible.filter((l) => lessonInfo(l).q === f.q);
     if (f.year) visible = visible.filter((l) => String(lessonInfo(l).year) === f.year);
+    if (f.cert) visible = visible.filter((l) => { const ti = tmdbInfo(l, lessonInfo(l).year); return ti && ti.c === f.cert; });
     if (f.genre) visible = visible.filter((l) => { const ti = tmdbInfo(l, lessonInfo(l).year); return ti && ti.g.includes(f.genre); });
   }
   if (isFilm) {
@@ -1116,7 +1120,8 @@ function renderCourseDetail() {
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
           <select class="m-input" data-lf="q"><option value="">${t('m.filter.quality')}</option>${[['4k', '4K'], ['1080', '1080p'], ['720', '720p'], ['sd', 'SD']].map(([v, n]) => `<option value="${v}" ${f.q === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
-          ${state.hasTmdb ? `<select class="m-input" data-lf="genre"><option value="">${t('m.filter.genre')}</option>${tmdbGenres().map((g) => `<option ${f.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          ${genreOpts.length ? `<select class="m-input" data-lf="genre"><option value="">${t('m.filter.genre')}</option>${genreOpts.map((g) => `<option ${f.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          ${state.hasTmdb ? `<select class="m-input" data-lf="cert"><option value="">${t('m.filter.cert')}</option>${CERTS.map((v) => `<option value="${v}" ${f.cert === v ? 'selected' : ''}>${v === 'L' ? t('m.filter.certL') : v + '+'}</option>`).join('')}</select>` : ''}
           <select class="m-input" data-lf="year"><option value="">${t('m.filter.anyYear')}</option>${years.map((y) => `<option ${f.year === String(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>
         </div>` : ''}
         ${sections.length ? `
@@ -1143,7 +1148,7 @@ function renderCourseDetail() {
                 </div>
                 <div class="m-lesson-info">
                   <div class="m-lesson-title">${esc(l.title)}</div>
-                  ${ti ? `<div class="m-lesson-sub">${ti.r ? '★ ' + ti.r : ''}${ti.y ? ' · ' + ti.y : ''}${ti.g.length ? ' · ' + esc(ti.g.slice(0, 2).join(', ')) : ''}</div>${ti.o ? `<div class="m-lesson-syn">${esc(ti.o)}</div>` : ''}` : ''}
+                  ${ti ? `<div class="m-lesson-sub">${ti.r ? '★ ' + ti.r : ''}${ti.y ? ' · ' + ti.y : ''}${ti.c ? ' · ' + (ti.c === 'L' ? t('m.filter.certL') : ti.c + '+') : ''}${ti.g.length ? ' · ' + esc(ti.g.slice(0, 2).join(', ')) : ''}</div>${ti.o ? `<div class="m-lesson-syn">${esc(ti.o)}</div>` : ''}` : ''}
                   <div class="m-lesson-sub">
                     ${l.duration ? fmtTime(l.duration) : ''}
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
@@ -1485,7 +1490,7 @@ function bindMainEvents() {
       if (c.kind === 'comic') { openComics({ api, course: c, t, onClose: render }); return; }
       state.activeCourse = c;
       state.activeSection = null;
-      state.lessonsQuery = ''; state.lessonFav = false; state.lessonStatus = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
+      state.lessonsQuery = ''; state.lessonFav = false; state.lessonStatus = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' };
       state.lessons = state.cachedLessons?.[c.id] || [];
       state.materials = [];
       state.loadingLessons = true;
@@ -1722,9 +1727,16 @@ function bindCourseDetail() {
   document.getElementById('btn-back-course').onclick = () => { state.activeCourse = null; state.lessonsQuery = ''; state.lessonsShown = 200; render(); };
   document.querySelectorAll('[data-lf]').forEach((el) => { el.onchange = () => { state.lessonFilter[el.dataset.lf] = el.value; state.lessonsShown = 200; render(); }; });
   if (state._visible && state._visible.length) {
+    const flush = () => {
+        state._tmT = null;
+        if (!(state.activeCourse && document.getElementById('l-search'))) return;
+        // com um filtro aberto, não redesenha (fecharia a lista de opções): tenta de novo depois
+        if (document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-lf]')) { state._tmT = setTimeout(flush, 1500); return; }
+        const y = window.scrollY; render(); window.scrollTo(0, y);
+      };
     enrich(api, state._visible, lessonInfo, () => {
       if (state._tmT) return;
-      state._tmT = setTimeout(() => { state._tmT = null; if (state.activeCourse && document.getElementById('l-search')) { const y = window.scrollY; render(); window.scrollTo(0, y); } }, 1200);
+      state._tmT = setTimeout(flush, 1200);
     });
   }
   document.getElementById('l-favs')?.addEventListener('click', () => { state.lessonFav = !state.lessonFav; state.lessonsShown = 200; render(); });

@@ -31,6 +31,17 @@ export function tmdbGenres() {
   return [...set].sort((a, b) => a.localeCompare(b, 'pt'));
 }
 
+// Classificação indicativa do Brasil ('L', '10', '12', '14', '16', '18'); '' = não informada.
+async function loadCert(api, id) {
+  try {
+    const r = await api.tmdb(`/movie/${id}/release_dates`);
+    const br = (r.results || []).find((x) => x.iso_3166_1 === 'BR');
+    const cert = br && (br.release_dates || []).map((d) => String(d.certification || '').trim()).find(Boolean);
+    return cert ? cert.toUpperCase() : '';
+  } catch { return ''; }
+}
+export const CERTS = ['L', '10', '12', '14', '16', '18'];
+
 async function load(api, name, year) {
   if (!genres) {
     const g = await api.tmdb('/genre/movie/list?language=pt-BR');
@@ -41,7 +52,8 @@ async function load(api, name, year) {
   let m = r.results && r.results[0];
   if (!m && year) { r = await api.tmdb(`/search/movie?query=${q}&language=pt-BR&include_adult=false`); m = r.results && r.results[0]; }
   if (!m) return 0;
-  return { id: m.id, p: m.poster_path || '', o: m.overview || '', g: (m.genre_ids || []).map((i) => genres[i]).filter(Boolean), r: Math.round((m.vote_average || 0) * 10) / 10, y: (m.release_date || '').slice(0, 4) };
+  const c = await loadCert(api, m.id);
+  return { id: m.id, c, p: m.poster_path || '', o: m.overview || '', g: (m.genre_ids || []).map((i) => genres[i]).filter(Boolean), r: Math.round((m.vote_average || 0) * 10) / 10, y: (m.release_date || '').slice(0, 4) };
 }
 
 // Pede os dados de uma lista de filmes; chama onUpdate quando algum chega.
@@ -53,15 +65,17 @@ export function enrich(api, items, infoOf, onUpdate) {
     if (!name) continue;
     const year = infoOf(l).year;
     const k = keyOf(name, year);
-    if (k in cache || pending.has(k)) continue;
+    if (pending.has(k)) continue;
+    const cur = cache[k];
+    if (k in cache && !(cur && cur.id && cur.c === undefined)) continue; // entradas antigas ganham a classificação
     pending.add(k);
-    queue.push({ k, name, year });
+    queue.push({ k, name, year, certOf: cur && cur.id ? cur : null });
   }
   const pump = () => {
     while (running < 4 && queue.length) {
       const job = queue.shift();
       running++;
-      load(api, job.name, job.year)
+      (job.certOf ? loadCert(api, job.certOf.id).then((c) => ({ ...job.certOf, c })) : load(api, job.name, job.year))
         .then((v) => { cache[job.k] = v; persist(); onUpdate(); })
         .catch((e) => { if (/401|403/.test(String(e.message))) queue.length = 0; })
         .finally(() => { pending.delete(job.k); running--; pump(); });
