@@ -767,3 +767,23 @@ ok('quadrinhos: agrupa edições pela série a partir do nome do arquivo', async
   assert.deepStrictEqual(g.map((x) => x.items.length), [3, 1]);
   assert.deepStrictEqual(g[0].items.map((x) => x.num), [1, 2, 10]);
 });
+
+// ---- Design system: contraste dos tokens (WCAG AA) nos dois temas, e CSS sem cor solta de marca ----
+ok('design: tokens com contraste AA nos dois temas', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'design', 'tokens.css'), 'utf8');
+  const block = (re) => css.match(re)[1];
+  const dark = block(/:root \{([\s\S]*?)\n\}/), light = block(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/);
+  const get = (b, k, base = {}) => { const m = b.match(new RegExp('--' + k + ':\\s*(#[0-9A-Fa-f]{6})')); return m ? m[1] : base[k]; };
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const d = {}; for (const k of ['ds-ink-1', 'ds-ink-2', 'ds-ink-3', 'ds-fg-1', 'ds-fg-2', 'ds-fg-3', 'ds-brand', 'ds-brand-hi', 'ds-brand-ink', 'ds-ok', 'ds-danger']) d[k] = get(dark, k);
+  const l = {}; for (const k of Object.keys(d)) l[k] = get(light, k, d);
+  for (const [name, th] of [['escuro', d], ['claro', l]]) {
+    for (const bg of ['ds-ink-1', 'ds-ink-2', 'ds-ink-3']) {
+      for (const fg of ['ds-fg-1', 'ds-fg-2', 'ds-fg-3', 'ds-brand', 'ds-brand-hi', 'ds-danger']) {
+        assert.ok(ratio(th[fg], th[bg]) >= 4.5, `${name}: ${fg} sobre ${bg} = ${ratio(th[fg], th[bg]).toFixed(2)}`);
+      }
+    }
+    assert.ok(ratio(th['ds-brand-ink'], th['ds-brand']) >= 4.5, `${name}: texto sobre a marca`);
+  }
+});

@@ -351,6 +351,7 @@ function go(page, opts = {}) {
   if (page === 'drive') return openDrive();
   state.view = { type: page };
   if (!opts.keepQuery) { state.query = ''; $('#search').value = ''; }
+  const app = $('#screen-main'); app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
   renderPage();
 }
 
@@ -492,22 +493,32 @@ function bindCards(root = $('#content')) {
 }
 
 // ---------- Home
+function heroCard(c, p) {
+  return `<div class="dh-hero" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
+    <div class="dh-body"><div class="dh-eyebrow">${esc(t('home.continue'))}</div><h2>${esc(courseTitle(c))}</h2>
+    <p class="dh-sub">${esc(t('resume.done', { done: p.done, total: p.total }))} · ${p.pct}%</p>
+    <div class="thin"><i style="width:${p.pct}%"></i></div>
+    <button class="dh-play" type="button">${I.play || '▶'} ${esc(t('home.continue'))}</button></div></div>`;
+}
 function renderHome() {
   const list = visibleCourses();
   const prog = inProgress();
   const first = state.me && state.me.name ? state.me.name.split(' ')[0] : '';
   let html = `<div class="hello"><h2>${esc(first ? t('home.helloName', { name: first }) : t('home.hello'))}</h2><span class="muted">${esc(prog.length ? t('home.continueSub') : t('home.startSub'))}</span></div>`;
-  if (prog.length) {
-    html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.continue'))}</h2></div><div class="resume-row">${prog.slice(0, 3).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
+  if (prog.length) html += heroCard(prog[0].c, prog[0].p);
+  if (prog.length > 1) {
+    html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('tab.doing'))}</h2></div><div class="dh-row">${prog.slice(1, 9).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
   }
-  // the courses already shown in the "continue" row are not repeated in the grid below
-  const rest = prog.slice(3).map((x) => x.c).concat(list.filter((c) => !courseProgress(c).started));
-  const recent = (rest.length ? rest : list).slice(0, 6);
-  html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
-  html += recent.length ? `<div class="cgrid">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
+  // o que já aparece acima não se repete na prateleira de cursos
+  const shown = new Set(prog.slice(0, 9).map((x) => x.c.id));
+  const rest = list.filter((c) => !shown.has(c.id));
+  const recent = (rest.length ? rest : list).slice(0, 8);
+  html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
+  html += recent.length ? `<div class="dh-row wide">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
   html += '</div>';
   $('#content').innerHTML = html;
   bindCards();
+  $$('.dh-hero', $('#content')).forEach((el) => el.onclick = () => openCourse(el.dataset.id));
   bindDismiss($('#content'));
   $$('#content [data-go]').forEach((a) => a.onclick = () => go(a.dataset.go));
 }

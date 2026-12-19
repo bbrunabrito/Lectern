@@ -21,6 +21,7 @@
       "preload.js",
       "src/**/*",
       "renderer/**/*",
+      "design/**/*",
       "package.json",
       "LICENSE"
     ],

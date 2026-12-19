@@ -393,9 +393,10 @@ function renderTabs() {
   ];
   return `
     <nav class="m-tabs">
+      <span class="m-rail-mark" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none"><path d="M60 44 C50 38 36 38 26 42 V86 C36 82 50 82 60 88 Z" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/><path d="M60 44 C70 38 84 38 94 42 V86 C84 82 70 82 60 88 Z" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/><path d="M72 52 L88 61 L72 70 Z" fill="currentColor"/></svg></span>
       ${items.map(([id, icon, label]) => `
         <button class="m-tab ${state.tab === id ? 'active' : ''}" data-tab="${id}">
-          ${icon}<span>${label}</span>
+          <i class="m-tab-ic">${icon}</i><span>${label}</span>
         </button>
       `).join('')}
     </nav>
@@ -493,10 +494,9 @@ function cardHtml(c, cls) {
       <div class="m-car-cover">
         ${coverInner(c)}
         ${favBtn('c:' + c.id)}
+        <div class="m-car-cap"><div class="m-car-name">${esc(c.title)}</div><div class="m-car-meta">${metaOf(c, pct)}</div></div>
         ${started ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${Math.max(pct, 4)}%"></div></div>` : ''}
       </div>
-      <div class="m-car-name">${esc(c.title)}</div>
-      <div class="m-car-meta">${metaOf(c, pct)}</div>
     </div>`;
 }
 function channelStatus(c) {
@@ -529,9 +529,10 @@ function renderHome() {
         <span class="m-mark${state._markShown ? '' : ' draw'}" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none"><rect class="mk-ring" x="8" y="8" width="104" height="104" rx="30"/><path class="mk-pg" d="M60 44 C50 38 36 38 26 42 V86 C36 82 50 82 60 88 Z"/><path class="mk-pg r" d="M60 44 C70 38 84 38 94 42 V86 C84 82 70 82 60 88 Z"/><path class="mk-play" d="M72 52 L88 61 L72 70 Z"/></svg></span>
         <div class="m-greet"><small>${firstName ? greet + ',' : 'Lectern'}</small><b>${esc(firstName || greet)}</b></div>
         ${state.streak >= 1 ? `<div class="m-streak" title="${esc(streakText)}" aria-label="${esc(streakText)}">🔥 ${state.streak}</div>` : ''}
+        ${courses.length ? `<button class="m-avatar-btn m-ghost" id="btn-h-search" aria-label="${t('m.home.search')}">${icons.search()}</button>` : ''}
         <button class="m-avatar-btn" id="btn-go-account" aria-label="${t('m.nav.account')}">${icons.account()}</button>
       </div>
-      ${courses.length ? `<div class="m-home-search">${icons.search()}<input id="h-search" class="m-input" type="search" enterkeyhint="search" placeholder="${t('m.home.search')}" value="${esc(state.homeQuery || '')}"></div>` : ''}`;
+      ${courses.length && (state.homeSearchOpen || state.homeQuery) ? `<div class="m-home-search">${icons.search()}<input id="h-search" class="m-input" type="search" enterkeyhint="search" placeholder="${t('m.home.search')}" value="${esc(state.homeQuery || '')}"></div>` : ''}`;
 
   if (q) {
     const found = courses.filter((c) => String(c.title || '').toLowerCase().includes(q)).slice(0, 40);
@@ -541,27 +542,32 @@ function renderHome() {
     </div>`;
   }
 
-  return `
-    <div class="m-page">${top}
-      ${kinds.length > 1 ? `<div class="m-chips">${kinds.map((k) => `<button class="m-chip" data-see-kind="${k}">${t('m.kind.' + k)}</button>`).join('')}</div>` : ''}
-
-      ${updateCardHtml()}
-
-      ${lastCourse ? `
-        <div class="m-sec-label">${t('m.home.continue')}</div>
-        <div class="m-hero" data-open-course="${esc(lastCourse.id)}" style="background:${coverBg(lastCourse)}">
-          <img src="${avatarUrl(lastCourse.id, true)}" alt="" data-cover="1">
-          <div class="m-hero-body">
-            <div>
-              <h2 class="m-hero-title">${esc(lastCourse.title)}</h2>
-              <p class="m-hero-sub">${t(heroSubKey(lastCourse), { done: lc.done, total: lc.total, pct: lastPct })}</p>
-              ${lastNext ? `<p class="m-hero-sub m-hero-next">${t('m.home.heroNext', { title: esc(lastNext.title) })}</p>` : ''}
+  const heroHtml = lastCourse ? `
+    <section class="hh">
+      <div class="hh-bg" style="background:${coverBg(lastCourse)}"><img src="${avatarUrl(lastCourse.id, true)}" alt="" data-cover="1"></div>
+      <div class="hh-shade"></div>
+      <div class="hh-inner">${top}
+        <div class="hh-main">
+          <div class="hh-text">
+            <div class="hh-eyebrow">${t('m.home.continue')} · ${t('m.kind.' + kindOf(lastCourse))}</div>
+            <h2 class="hh-title" data-open-course="${esc(lastCourse.id)}">${esc(lastCourse.title)}</h2>
+            <p class="hh-sub">${t(heroSubKey(lastCourse), { done: lc.done, total: lc.total, pct: lastPct })}</p>
+            ${lastNext ? `<p class="hh-next">${t('m.home.heroNext', { title: esc(lastNext.title) })}</p>` : ''}
+            <div class="hh-prog"><i style="width:${Math.max(lastPct, 2)}%"></i></div>
+            <div class="hh-actions">
+              <button class="hh-play" data-open-course="${esc(lastCourse.id)}">${icons.play(20)}<span>${t('m.course.continue')}</span></button>
+              ${favBtn('c:' + lastCourse.id)}
             </div>
-            <button class="m-play-circle" aria-label="${t('m.course.continue')}">${icons.play(22)}</button>
           </div>
-          <div class="m-prog-bar"><div class="m-prog-fill" style="width:${lastPct}%"></div></div>
+          <div class="hh-poster" data-open-course="${esc(lastCourse.id)}" style="background:${coverBg(lastCourse)}"><span>${esc(initialsOf(lastCourse.title))}</span><img src="${avatarUrl(lastCourse.id, true)}" alt="" data-cover="1"></div>
         </div>
-      ` : ''}
+      </div>
+    </section>` : '';
+
+  return `
+    ${heroHtml}
+    <div class="m-page${lastCourse ? ' after-hh' : ''}">${lastCourse ? '' : top}
+      ${updateCardHtml()}
 
       ${(() => {
         if (!more.length) return '';
@@ -572,7 +578,7 @@ function renderHome() {
         const rc = (state.recentComics || []).filter((l) => courses.some((c) => c.id === l.courseId));
         if (!rc.length) return '';
         return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.continueReading')}</h3></div>
-          <div class="m-fav-list">${rc.slice(0, 6).map((l) => `<div class="m-fav-row" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(t('m.comics.stoppedAt', { n: l.page + 1 }))}</small></span></div>`).join('')}</div>`;
+          <div class="m-fav-list">${rc.slice(0, 3).map((l) => `<div class="m-fav-row" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(t('m.comics.stoppedAt', { n: l.page + 1 }))}</small></span></div>`).join('')}</div>`;
       })()}
 
       ${(() => {
@@ -580,23 +586,7 @@ function renderHome() {
         if (!favs.length) return '';
         return `
           <div class="m-sec-head"><h3 class="m-sec-title">${t('m.courses.favs')}</h3></div>
-          <div class="m-carousel">${favs.slice(0, 20).map((c) => cardHtml(c)).join('')}</div>`;
-      })()}
-
-      ${(() => {
-        const fl = (state.favLessons || []).filter((l) => isFav('l:' + l.courseId + ':' + l.id) && courses.some((c) => c.id === l.courseId));
-        if (!fl.length) return '';
-        return `
-          <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favLessons')}</h3></div>
-          <div class="m-fav-list">${fl.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(courseTitle(l.courseId))}</small></span>${favBtn('l:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
-      })()}
-
-      ${(() => {
-        const fc = (state.favComics || []).filter((l) => isFav('m:' + l.courseId + ':' + l.id) && courses.some((c) => c.id === l.courseId));
-        if (!fc.length) return '';
-        return `
-          <div class="m-sec-head"><h3 class="m-sec-title">${t('m.home.favComics')}</h3></div>
-          <div class="m-fav-list">${fc.slice(0, 8).map((l) => `<div class="m-fav-row" data-open-course="${esc(l.courseId)}">${rowThumb(l.courseId)}<span class="m-fr-text"><b>${esc(l.title)}</b><small>${esc(courseTitle(l.courseId))}</small></span>${favBtn('m:' + l.courseId + ':' + l.id)}</div>`).join('')}</div>`;
+          <div class="m-carousel">${favs.slice(0, 10).map((c) => cardHtml(c)).join('')}</div>`;
       })()}
 
       ${(() => {
@@ -611,7 +601,7 @@ function renderHome() {
               <h3 class="m-sec-title">${t('m.kind.' + k)}</h3>
               <button class="m-link" data-see-kind="${k}">${t('m.home.seeAll')}</button>
             </div>
-            <div class="m-carousel">${items.slice(0, 12).map((c) => cardHtml(c)).join('')}</div>`;
+            <div class="m-carousel">${items.slice(0, 8).map((c) => cardHtml(c)).join('')}</div>`;
         }).join('');
       })()}
     </div>
@@ -824,7 +814,7 @@ function renderLibraries() {
                   ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((kk) => `
                     <option value="${kk}" ${k === kk ? 'selected' : ''}>${t('m.kind.' + kk)}</option>`).join('')}
                 </select>
-                <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
+                <button class="m-icon-btn lib-hide${c.hidden ? ' on' : ''}" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}" title="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}" aria-label="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}">${icons.eye()}</button>
               </div>
             </div>
           `;
@@ -862,35 +852,21 @@ function renderAccount() {
           </div>
           <span class="m-badge ok">${t('m.account.telegramOk')}</span>
         </div>
-        <button id="btn-logout-tg" class="m-btn danger" style="margin-top:14px">${t('m.settings.logoutTg')}</button>
+        <div class="acc-foot"><button id="btn-logout-tg" class="m-btn danger sm">${t('m.settings.logoutTg')}</button></div>
       </div>
 
       <div class="m-sec-label">${t('m.account.syncTitle')}</div>
-      <div class="m-box">
+      <div class="${loggedSync ? 'm-group acc-group' : 'm-box'}">
         ${loggedSync ? `
-          <div class="m-sync-head">
-            <span class="m-dot ok"></span>
-            <div style="min-width:0">
-              <div class="m-sync-email">${esc(state.sync.email)}</div>
-              <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : ''}</div>
-            </div>
-          </div>
-          <div id="sync-msg" class="m-muted" style="margin:0 0 10px">${state.sync.error ? `<span class="m-err">${esc(t('m.account.syncErr', { msg: state.sync.error }))}</span>` : ''}</div>
-          <div class="m-muted" style="margin:0 0 10px">${t('m.account.summary')} ${esc(accSummaryText())}</div>
-          <div class="m-muted" style="margin:0 0 10px">${state.sync.verified ? t('m.account.verified') : `${t('m.account.unverified')} <button id="btn-verify" class="m-btn secondary" style="margin-left:6px">${t('m.account.verifySend')}</button>`}</div>
-          <div class="m-btn-row">
-            <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
-            <button id="btn-sync-out" class="m-btn danger">${t('m.account.signOut')}</button>
-          </div>
-          <label class="m-muted" for="acc-phone" style="display:block;margin-top:14px">${t('m.account.phoneLabel')}</label>
-          <input id="acc-phone" class="m-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+5511999999999">
-          <div class="m-muted" style="margin:6px 0 8px">${t('m.account.phoneHelp')}</div>
-          <button id="btn-save-phone" class="m-btn secondary">${t('m.account.phoneSave')}</button>
-          <button id="btn-forget-phone" class="m-btn secondary" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
-          <label class="m-muted" for="acc-newpass" style="display:block;margin-top:14px">${t('m.account.changePass')}</label>
-          <input id="acc-newpass" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.newPass')}">
-          <button id="btn-change-pass" class="m-btn secondary" style="margin-top:8px">${t('m.account.changePassBtn')}</button>
-          <button id="btn-delete-account" class="m-btn danger" style="margin-top:18px">${t('m.account.deleteAccount')}</button>
+          ${settingRow(`<span class="m-dot ok"></span> ${esc(state.sync.email)}`, state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : '', `<button id="btn-sync-now" class="m-btn sm">${t('m.account.syncNow')}</button>`)}
+          <div id="sync-msg" class="acc-msg">${state.sync.error ? `<span class="m-err">${esc(t('m.account.syncErr', { msg: state.sync.error }))}</span>` : ''}</div>
+          ${settingRow(t('m.account.summary').replace(/:\s*$/, ''), esc(accSummaryText()), '')}
+          ${state.sync.verified ? settingRow(t('m.account.verified'), '', '') : settingRow(t('m.account.unverified'), '', `<button id="btn-verify" class="m-btn secondary sm">${t('m.account.verifySend')}</button>`)}
+          ${settingRow(t('m.account.phoneLabel'), t('m.account.phoneHelp'), '')}
+          <div class="acc-inline"><input id="acc-phone" class="m-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+5511999999999"><button id="btn-save-phone" class="m-btn secondary sm">${t('m.account.phoneSave')}</button><button id="btn-forget-phone" class="m-link">${t('m.account.forgetPhone')}</button></div>
+          ${settingRow(t('m.account.changePass'), '', '')}
+          <div class="acc-inline"><input id="acc-newpass" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.newPass')}"><button id="btn-change-pass" class="m-btn secondary sm">${t('m.account.changePassBtn')}</button></div>
+          <div class="acc-foot"><button id="btn-sync-out" class="m-btn danger sm">${t('m.account.signOut')}</button><button id="btn-delete-account" class="m-link danger">${t('m.account.deleteAccount')}</button></div>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
           <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
@@ -929,33 +905,26 @@ function renderAccount() {
       </div>
 
       <div class="m-sec-label">${t('m.tmdb.title')}</div>
-      <div class="m-box">
-        <div class="m-muted" style="margin-bottom:10px">${t('m.tmdb.hint')} ${state.hasTmdb ? t('m.tmdb.on') : ''}</div>
-        <input id="tmdb-key" class="m-input" type="password" autocomplete="off" placeholder="${t('m.tmdb.placeholder')}" style="margin-bottom:10px">
-        <button id="btn-tmdb-save" class="m-btn secondary">${t('m.tmdb.save')}</button>
+      <div class="m-group">
+        ${settingRow('', `${t('m.tmdb.hint')} ${state.hasTmdb ? t('m.tmdb.on') : ''}`, '')}
+        <div class="acc-inline"><input id="tmdb-key" class="m-input" type="password" autocomplete="off" placeholder="${t('m.tmdb.placeholder')}"><button id="btn-tmdb-save" class="m-btn secondary sm">${t('m.tmdb.save')}</button></div>
       </div>
 
       <div class="m-sec-label">${t('m.cache.title')}</div>
-      <div class="m-box">
-        <div class="m-muted" id="cache-info" style="margin-bottom:10px">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</div>
-        <button id="btn-cache-clear" class="m-btn secondary">${t('m.cache.clear')}</button>
-        <div id="cache-list">${cacheListHtml()}</div>
+      <div class="m-group">
+        ${settingRow('', `<span id="cache-info">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</span>`, `<button id="btn-cache-clear" class="m-btn secondary sm">${t('m.cache.clear')}</button>`)}
+        <div id="cache-list" class="acc-list">${cacheListHtml()}</div>
       </div>
 
       <div class="m-sec-label">${t('m.covers.title')}</div>
-      <div class="m-box">
-        <div class="m-muted" style="margin-bottom:10px">${t('m.covers.hint')}</div>
-        <div class="m-seg m-seg-inline" role="group" style="margin-bottom:10px">
-          ${[['wifi', 'm.covers.wifi'], ['off', 'm.covers.off']].map(([k, l]) => `<button class="${getCoverMode() === k ? 'active' : ''}" data-cover-mode="${k}">${t(l)}</button>`).join('')}
-        </div>
-        <div class="m-muted" id="covers-info" style="margin-bottom:10px">${t('m.covers.count', { n: coverCount() })}</div>
-        <button id="btn-covers-clear" class="m-btn secondary">${t('m.covers.clear')}</button>
+      <div class="m-group">
+        ${settingRow('', t('m.covers.hint'), `<div class="m-seg m-seg-inline" role="group">${[['wifi', 'm.covers.wifi'], ['off', 'm.covers.off']].map(([k, l]) => `<button class="${getCoverMode() === k ? 'active' : ''}" data-cover-mode="${k}">${t(l)}</button>`).join('')}</div>`)}
+        ${settingRow(`<span id="covers-info">${t('m.covers.count', { n: coverCount() })}</span>`, '', `<button id="btn-covers-clear" class="m-btn secondary sm">${t('m.covers.clear')}</button>`)}
       </div>
 
       <div class="m-sec-label">${t('m.update.btn')}</div>
-      <div class="m-box">
-        <div class="m-muted" style="margin-bottom:10px">Lectern Mobile · ${t('m.update.ver', { v: esc(currentVersion().name) })}</div>
-        ${state.update ? updateCardHtml() : `<button id="btn-upd-check" class="m-btn secondary">${t('m.update.check')}</button><div class="m-muted" id="upd-msg" style="margin-top:8px">${esc(state.updMsg || '')}</div>`}
+      <div class="m-group">
+        ${state.update ? `<div class="acc-pad">${updateCardHtml()}</div>` : settingRow(`Lectern Mobile · ${t('m.update.ver', { v: esc(currentVersion().name) })}`, `<span id="upd-msg">${esc(state.updMsg || '')}</span>`, `<button id="btn-upd-check" class="m-btn secondary sm">${t('m.update.check')}</button>`)}
       </div>
     </div>
   `;
@@ -1557,6 +1526,10 @@ function bindMainEvents() {
     el.onclick = async () => { state.tab = el.dataset.tab; if (state.tab === 'home') { if (api.getRecentComics) state.recentComics = await api.getRecentComics(); if (api.getStreak) state.streak = await api.getStreak(); } render(); };
   });
   document.getElementById('btn-go-account')?.addEventListener('click', () => { state.tab = 'account'; render(); });
+  document.getElementById('btn-h-search')?.addEventListener('click', () => {
+    state.homeSearchOpen = !state.homeSearchOpen; if (!state.homeSearchOpen) state.homeQuery = '';
+    render(); if (state.homeSearchOpen) setTimeout(() => document.getElementById('h-search')?.focus(), 60);
+  });
   document.getElementById('btn-see-all')?.addEventListener('click', () => { state.tab = 'courses'; render(); });
 
   document.querySelectorAll('[data-home-filter]').forEach((el) => {

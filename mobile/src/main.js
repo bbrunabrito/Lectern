@@ -1,3 +1,5 @@
+import '../../design/tokens.css';
+import '../../design/base.css';
 import './ui/styles.css';
 import { createMobileApi } from './api.js';
 import { attachMediaBridge } from './adapters/media.js';
