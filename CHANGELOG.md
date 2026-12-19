@@ -3,12 +3,11 @@
 Histórico de versões do Lectern. O app do celular (Android) e o do computador (Windows) têm numeração própria.
 As notas de cada versão do celular também aparecem no aviso de atualização do app (`hosting/version.json`).
 
-## Não lançado
-- Filtros de filmes: não fecham mais sozinhos enquanto os dados do TMDB chegam, o gênero não repete as abas do canal, e há filtro de classificação indicativa (Livre, 10, 12, 14, 16, 18; do TMDB, Brasil).
-- O telefone do login do Telegram também fica salvo na conta Lectern (celular e desktop): ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
-- Tela de conta (celular e desktop): campo do telefone, trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que é sincronizado, erro da última sincronização, validação do telefone (formato internacional); no celular, "Esqueci minha senha" e confirmação de senha ao criar conta; no desktop, status do Telegram.
-
 ## Desktop (Windows)
+
+### Não lançado
+- O telefone do login do Telegram também fica salvo na conta Lectern: ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
+- Tela de conta: campo do telefone, trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que é sincronizado, erro da última sincronização, validação do telefone (formato internacional) e status do Telegram.
 
 ### 1.1.0 — 2026-12-09
 - Tema claro, escuro ou seguindo o sistema (menu do usuário).
@@ -22,6 +21,18 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 - Primeira versão do instalador para Windows.
 
 ## Celular (Android)
+
+### 2.8 — 2026-12-19
+- Vídeos em estilo streaming: destaque grande com "Continuar", fileiras que deslizam (continuar assistindo, por tipo, favoritos, concluídos) e página da série/curso com pôster, abas de temporada e episódios numerados.
+- Leitura como biblioteca: "Lendo agora" no topo e uma prateleira por canal. Na estante do canal as capas ficam em pé sobre prateleiras e as edições da mesma série se juntam numa pilha (modo Séries ou Edições).
+- Capas dos quadrinhos: a primeira página vira capa, só no Wi-Fi, só do que aparece na tela (opção em Conta para ligar, desligar e limpar). CBZ abre lendo só as páginas necessárias, sem baixar o arquivo todo.
+- Abertura animada e novo visual em todo o app (fundo com brilho, abas em vidro, entrada suave das telas), nos temas claro e escuro; tema claro com letras legíveis.
+- Bibliotecas redesenhada: resumo, filtros por tipo com contagem e grade de canais com capa.
+- Séries e animes dizem "episódio" (vídeos dizem "vídeo") onde antes diziam "aula".
+- Buscas: o teclado não fecha mais a cada letra digitada (Início, Vídeos, Leitura, Bibliotecas e aulas do canal).
+- A lista de quadrinhos reconecta ao Telegram quando trava, em vez de ficar carregando para sempre.
+- Filtros de filmes não fecham sozinhos, o gênero não repete as abas e há filtro de classificação indicativa.
+- Conta: o telefone do Telegram fica salvo na conta (vem preenchido em outro aparelho), "Esqueci minha senha", trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que sincroniza e erro da última sincronização.
 
 ### 2.7 — 2026-12-09
 - Tema claro, escuro ou seguindo o sistema (Conta > Geral).
