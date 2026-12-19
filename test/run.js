@@ -540,6 +540,36 @@ function get(url, headers = {}) {
     } finally { global.fetch = realFetch; }
   });
 
+  await ok('conta: trocar senha, confirmar e-mail, excluir conta e validar telefone', async () => {
+    const { SyncService, normalizePhone } = require('../core/sync');
+    assert.strictEqual(normalizePhone('+55 (11) 99999-0000'), '+5511999990000');
+    assert.strictEqual(normalizePhone('11999990000'), '');
+    const calls = [];
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      calls.push((o.method || 'GET') + ' ' + url.replace(/\?.*/, '').split('/').slice(-2).join('/'));
+      if (/accounts:lookup/.test(url)) return { ok: true, status: 200, json: async () => ({ users: [{ emailVerified: true }] }) };
+      if (/accounts:update/.test(url)) return { ok: true, status: 200, json: async () => ({ idToken: 'n', refreshToken: 'novo', localId: 'u', expiresIn: '3600' }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const secrets = { syncRefresh: 'r', syncUid: 'u', phone: '+5511999990000', tmdb: 'k' };
+    const store = { data: { sync: { email: 'a@b.c' } }, file: 'x', getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret: (k) => { delete secrets[k]; }, save() {}, flush() {} };
+    try {
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      assert.deepStrictEqual(s.summary(), { progress: true, tmdb: true, telegramKeys: false, phone: true });
+      await assert.rejects(() => s.changePassword('123'));
+      await s.changePassword('123456');
+      assert.strictEqual(secrets.syncRefresh, 'novo');
+      assert.strictEqual(await s.refreshVerified(), true);
+      assert.strictEqual(s.status().verified, true);
+      await s.deleteAccount();
+      assert.ok(calls.some((c) => c.startsWith('DELETE ')), 'apaga o documento');
+      assert.ok(calls.some((c) => /accounts:delete/.test(c)), 'apaga a conta de login');
+      assert.strictEqual(s.signedIn, false);
+      assert.strictEqual(secrets.phone, undefined);
+    } finally { global.fetch = realFetch; }
+  });
+
   await ok('quadrinhos: página lida de cada edição se junta pela mais recente', async () => {
     const { mergeState } = require('../core/sync');
     const m = mergeState({ comics: { c: { 1: { page: 5, at: 10 } } } }, { comics: { c: { 1: { page: 9, at: 20 }, 2: { page: 1, at: 5 } } } }, 0, 0);

@@ -1,5 +1,5 @@
 import { mt } from './i18n-mobile.js';
-import { tmdbInfo, tmdbGenres, enrich, showName, loadTv } from './tmdb.js';
+import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
@@ -27,7 +27,7 @@ const root = document.getElementById('app');
 
 const state = {
   hasTmdb: false,
-  lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '' },
+  lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' },
   base: '/sw-video',
   lang: 'pt',
   settings: {},
@@ -110,6 +110,10 @@ async function loadData() {
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
   state.sync = st.sync || {};
+  if (state.sync.email) {
+    api.syncSummary().then((s) => { state.accSummary = s; }).catch(() => {});
+    api.syncRefreshVerified().then((v) => { if (v !== !!state.sync.verified) { state.sync.verified = v; if (state.tab === 'account') render(); } }).catch(() => {});
+  }
   state.library = st.library || {};
   api.me().then((m) => { state.me = m; if (state.tab === 'account' || (state.tab === 'home' && !state.activeCourse && !state.playerLesson && !state.homeQuery && !document.body.classList.contains('cr-open'))) render(); }).catch(() => {});
   state.progress = prog.progress || {};
@@ -226,6 +230,11 @@ async function hydratePhone() {
   const cc = document.getElementById('l-cc');
   const own = (cc && cc.value) || '+55';
   if (p.startsWith(own)) { el.value = p.slice(own.length); } else { el.value = p; } // número com outro código fica inteiro (+...)
+}
+
+function accSummaryText() {
+  const s = state.accSummary || {};
+  return [t('m.account.sumProgress'), s.tmdb && 'TMDB', s.telegramKeys && 'API ID/Hash', s.phone && t('m.account.sumPhone')].filter(Boolean).join(', ');
 }
 
 function renderLogin() {
@@ -851,24 +860,36 @@ function renderAccount() {
               <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : ''}</div>
             </div>
           </div>
-          <div id="sync-msg" class="m-muted" style="margin:0 0 10px"></div>
+          <div id="sync-msg" class="m-muted" style="margin:0 0 10px">${state.sync.error ? `<span class="m-err">${esc(t('m.account.syncErr', { msg: state.sync.error }))}</span>` : ''}</div>
+          <div class="m-muted" style="margin:0 0 10px">${t('m.account.summary')} ${esc(accSummaryText())}</div>
+          <div class="m-muted" style="margin:0 0 10px">${state.sync.verified ? t('m.account.verified') : `${t('m.account.unverified')} <button id="btn-verify" class="m-btn secondary" style="margin-left:6px">${t('m.account.verifySend')}</button>`}</div>
           <div class="m-btn-row">
             <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
             <button id="btn-sync-out" class="m-btn danger">${t('m.account.signOut')}</button>
           </div>
+          <label class="m-muted" for="acc-phone" style="display:block;margin-top:14px">${t('m.account.phoneLabel')}</label>
+          <input id="acc-phone" class="m-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+5511999999999">
+          <div class="m-muted" style="margin:6px 0 8px">${t('m.account.phoneHelp')}</div>
+          <button id="btn-save-phone" class="m-btn">${t('m.account.phoneSave')}</button>
           <button id="btn-forget-phone" class="m-btn" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
+          <label class="m-muted" for="acc-newpass" style="display:block;margin-top:14px">${t('m.account.changePass')}</label>
+          <input id="acc-newpass" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.newPass')}">
+          <button id="btn-change-pass" class="m-btn" style="margin-top:8px">${t('m.account.changePassBtn')}</button>
+          <button id="btn-delete-account" class="m-btn danger" style="margin-top:18px">${t('m.account.deleteAccount')}</button>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
           <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
           <div class="m-stack">
             <input id="s-email" class="m-input" type="email" autocomplete="username" placeholder="${t('m.account.email')}">
             <input id="s-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
+            ${state.accUp ? `<input id="s-pass2" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.password2')}">` : ''}
           </div>
           <div class="m-err" id="s-err"></div>
           <div class="m-btn-row">
             <button id="btn-sync-in" class="m-btn">${t('m.account.signIn')}</button>
             <button id="btn-sync-create" class="m-btn secondary">${t('m.account.create')}</button>
           </div>
+          <button id="btn-sync-forgot" class="m-btn secondary" style="margin-top:10px">${t('m.account.forgot')}</button>
           <p class="m-muted" style="margin:12px 0 0;font-size:12px">${t('m.account.syncNote')}</p>
         `}
       </div>
@@ -1037,11 +1058,15 @@ function renderCourseDetail() {
   const lst = state.lessonStatus || '';
   if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
   const f = state.lessonFilter;
+  // gêneros do TMDB, sem repetir os que já aparecem como seções (abas) do canal
+  const secNorm = new Set(sections.map(norm));
+  const genreOpts = state.hasTmdb ? tmdbGenres().filter((g) => !secNorm.has(norm(g))) : [];
   const years = isFilm ? [...new Set(state.lessons.map((l) => lessonInfo(l).year).filter(Boolean))].sort((a, b) => b - a) : [];
   if (isFilm) {
     if (f.lang) visible = visible.filter((l) => lessonInfo(l).lang === f.lang);
     if (f.q) visible = visible.filter((l) => lessonInfo(l).q === f.q);
     if (f.year) visible = visible.filter((l) => String(lessonInfo(l).year) === f.year);
+    if (f.cert) visible = visible.filter((l) => { const ti = tmdbInfo(l, lessonInfo(l).year); return ti && ti.c === f.cert; });
     if (f.genre) visible = visible.filter((l) => { const ti = tmdbInfo(l, lessonInfo(l).year); return ti && ti.g.includes(f.genre); });
   }
   if (isFilm) {
@@ -1095,7 +1120,8 @@ function renderCourseDetail() {
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
           <select class="m-input" data-lf="q"><option value="">${t('m.filter.quality')}</option>${[['4k', '4K'], ['1080', '1080p'], ['720', '720p'], ['sd', 'SD']].map(([v, n]) => `<option value="${v}" ${f.q === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
-          ${state.hasTmdb ? `<select class="m-input" data-lf="genre"><option value="">${t('m.filter.genre')}</option>${tmdbGenres().map((g) => `<option ${f.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          ${genreOpts.length ? `<select class="m-input" data-lf="genre"><option value="">${t('m.filter.genre')}</option>${genreOpts.map((g) => `<option ${f.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          ${state.hasTmdb ? `<select class="m-input" data-lf="cert"><option value="">${t('m.filter.cert')}</option>${CERTS.map((v) => `<option value="${v}" ${f.cert === v ? 'selected' : ''}>${v === 'L' ? t('m.filter.certL') : v + '+'}</option>`).join('')}</select>` : ''}
           <select class="m-input" data-lf="year"><option value="">${t('m.filter.anyYear')}</option>${years.map((y) => `<option ${f.year === String(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>
         </div>` : ''}
         ${sections.length ? `
@@ -1122,7 +1148,7 @@ function renderCourseDetail() {
                 </div>
                 <div class="m-lesson-info">
                   <div class="m-lesson-title">${esc(l.title)}</div>
-                  ${ti ? `<div class="m-lesson-sub">${ti.r ? '★ ' + ti.r : ''}${ti.y ? ' · ' + ti.y : ''}${ti.g.length ? ' · ' + esc(ti.g.slice(0, 2).join(', ')) : ''}</div>${ti.o ? `<div class="m-lesson-syn">${esc(ti.o)}</div>` : ''}` : ''}
+                  ${ti ? `<div class="m-lesson-sub">${ti.r ? '★ ' + ti.r : ''}${ti.y ? ' · ' + ti.y : ''}${ti.c ? ' · ' + (ti.c === 'L' ? t('m.filter.certL') : ti.c + '+') : ''}${ti.g.length ? ' · ' + esc(ti.g.slice(0, 2).join(', ')) : ''}</div>${ti.o ? `<div class="m-lesson-syn">${esc(ti.o)}</div>` : ''}` : ''}
                   <div class="m-lesson-sub">
                     ${l.duration ? fmtTime(l.duration) : ''}
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
@@ -1495,7 +1521,7 @@ function bindMainEvents() {
       if (c.kind === 'comic') { openComics({ api, course: c, t, onClose: render }); return; }
       state.activeCourse = c;
       state.activeSection = null;
-      state.lessonsQuery = ''; state.lessonFav = false; state.lessonStatus = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '' };
+      state.lessonsQuery = ''; state.lessonFav = false; state.lessonStatus = ''; state.lessonsShown = 200; state._lsFocus = false; state.lessonFilter = { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' };
       state.lessons = state.cachedLessons?.[c.id] || [];
       state.materials = [];
       state.loadingLessons = true;
@@ -1617,10 +1643,20 @@ function bindMainEvents() {
     await loadData();
     render();
   });
+  const accPhone = document.getElementById('acc-phone');
+  if (accPhone) api.getPhone().then((p) => { if (p && !accPhone.value) accPhone.value = p; }).catch(() => {});
+  document.getElementById('btn-save-phone')?.addEventListener('click', async () => {
+    const v = accPhone.value.trim().replace(/[\s()-]/g, '');
+    if (v && !/^\+\d{8,15}$/.test(v)) { document.getElementById('sync-msg').textContent = t('m.account.phoneBad'); return; }
+    await api.setPhone(v).catch(() => {});
+    if (v) localStorage.removeItem('lectern-phone'); // o login relê da conta
+    document.getElementById('sync-msg').textContent = t('m.account.phoneSaved');
+  });
   document.getElementById('btn-forget-phone')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.forgetPhone'))) return;
     await api.forgetPhone().catch(() => {});
     localStorage.removeItem('lectern-phone');
+    if (accPhone) accPhone.value = '';
   });
   document.getElementById('btn-sync-out')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.logoutSync'))) return;
@@ -1631,6 +1667,8 @@ function bindMainEvents() {
   });
   const accountAuthHere = async (create) => {
     const err = document.getElementById('s-err');
+    if (create && !state.accUp) { state.accUp = true; render(); return; } // 1º toque mostra "repetir senha"
+    if (create && document.getElementById('s-pass2').value !== document.getElementById('s-pass').value) { err.textContent = t('m.account.mismatch'); return; }
     const btns = ['btn-sync-in', 'btn-sync-create'].map((id) => document.getElementById(id));
     const email = document.getElementById('s-email').value.trim();
     const pass = document.getElementById('s-pass').value;
@@ -1651,6 +1689,28 @@ function bindMainEvents() {
     }
     state.syncExpired = false; await loadData(); render();
   };
+  document.getElementById('btn-sync-forgot')?.addEventListener('click', async () => {
+    const err = document.getElementById('s-err');
+    const email = document.getElementById('s-email').value.trim();
+    if (!EMAIL_RE.test(email)) { err.textContent = t('m.login.accEmailBad'); return; }
+    try { await api.syncResetPassword(email); err.textContent = t('m.account.forgotSent', { email }); } catch (e) { err.textContent = e.message; }
+  });
+  document.getElementById('btn-verify')?.addEventListener('click', async () => {
+    const msg = document.getElementById('sync-msg');
+    try { await api.syncSendVerification(); msg.textContent = t('m.account.verifySent'); } catch (e) { msg.textContent = e.message; }
+  });
+  document.getElementById('btn-change-pass')?.addEventListener('click', async () => {
+    const msg = document.getElementById('sync-msg'), v = document.getElementById('acc-newpass').value;
+    if (v.length < 6) { msg.textContent = t('m.login.accWeak'); return; }
+    try { await api.syncChangePassword(v); document.getElementById('acc-newpass').value = ''; msg.textContent = t('m.account.passChanged'); }
+    catch (e) { msg.textContent = /CREDENTIAL_TOO_OLD|TOKEN_EXPIRED/.test(e.message) ? t('m.account.reloginNeeded') : e.message; }
+  });
+  document.getElementById('btn-delete-account')?.addEventListener('click', async () => {
+    if (!confirm(t('m.confirm.deleteAccount'))) return;
+    const msg = document.getElementById('sync-msg');
+    try { await api.syncDeleteAccount(); localStorage.removeItem('lectern-phone'); state.sync = {}; render(); }
+    catch (e) { msg.textContent = /CREDENTIAL_TOO_OLD|TOKEN_EXPIRED/.test(e.message) ? t('m.account.reloginNeeded') : e.message; }
+  });
   document.getElementById('btn-sync-in')?.addEventListener('click', () => accountAuthHere(false));
   document.getElementById('btn-sync-create')?.addEventListener('click', () => accountAuthHere(true));
   document.getElementById('btn-tmdb-save')?.addEventListener('click', async () => {
@@ -1692,9 +1752,16 @@ function bindCourseDetail() {
   document.getElementById('btn-back-course').onclick = () => { state.activeCourse = null; state.lessonsQuery = ''; state.lessonsShown = 200; render(); };
   document.querySelectorAll('[data-lf]').forEach((el) => { el.onchange = () => { state.lessonFilter[el.dataset.lf] = el.value; state.lessonsShown = 200; render(); }; });
   if (state._visible && state._visible.length) {
+    const flush = () => {
+        state._tmT = null;
+        if (!(state.activeCourse && document.getElementById('l-search'))) return;
+        // com um filtro aberto, não redesenha (fecharia a lista de opções): tenta de novo depois
+        if (document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-lf]')) { state._tmT = setTimeout(flush, 1500); return; }
+        const y = window.scrollY; render(); window.scrollTo(0, y);
+      };
     enrich(api, state._visible, lessonInfo, () => {
       if (state._tmT) return;
-      state._tmT = setTimeout(() => { state._tmT = null; if (state.activeCourse && document.getElementById('l-search')) { const y = window.scrollY; render(); window.scrollTo(0, y); } }, 1200);
+      state._tmT = setTimeout(flush, 1200);
     });
   }
   document.getElementById('l-favs')?.addEventListener('click', () => { state.lessonFav = !state.lessonFav; state.lessonsShown = 200; render(); });
