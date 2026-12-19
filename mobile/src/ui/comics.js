@@ -1,4 +1,7 @@
 import { cacheGet, cachePut } from './comic-cache.js';
+import { groupSeries } from './series.js';
+import { parseCentralDirectory, localDataStart } from '../../../core/zip-index.js';
+import { getCover, getCoverMode, toThumb } from './comic-cover.js';
 // Leitor de quadrinhos (canais marcados como "Quadrinhos"): lista de edições e leitor de CBZ, CBR e PDF.
 // Funciona como uma camada própria por cima do app (#comics-root), então não mexe nas outras telas.
 // As bibliotecas pesadas (JSZip, unrar, pdf.js) só carregam quando alguém abre um quadrinho.
@@ -71,8 +74,48 @@ async function fromImages(entries) {
       el.replaceChildren(img);
       if (i + 1 < entries.length) urlOf(i + 1).catch(() => {}); // pré-carrega a próxima
     },
+    // confere se a página abre (o leitor por trechos usa isso antes de se entregar)
+    async probe(i) { await urlOf(i); },
     destroy() { for (const u of cache.values()) URL.revokeObjectURL(u); cache.clear(); },
   };
+}
+
+// CBZ por trechos: lê só o índice do ZIP (no fim do arquivo) e baixa cada página quando for aberta.
+// Devolve null se não der (zip64, criptografia, RAR, intervalo recusado...): o chamador baixa o arquivo inteiro.
+// Decisão: NÃO baixa o resto em segundo plano — gastaria centenas de MB disputando a conexão com as páginas,
+// e muita gente lê só algumas páginas. Reabrir o mesmo quadrinho reaproveita os blocos recentes em memória.
+const inflateRaw = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+async function openZipRanged(api, course, comic) {
+  const size = comic.size || 0;
+  if (!api.getComicRange || size < 2 * 1048576 || typeof DecompressionStream === 'undefined') return null;
+  try {
+    const range = (off, len) => api.getComicRange(course.id, comic.id, off, len);
+    let want = 256 * 1024, entries = null;
+    for (let i = 0; i < 5 && !entries; i++) {
+      want = Math.min(size, want);
+      const tail = await range(size - want, want);
+      if (tail.length !== want) return null;
+      const r = parseCentralDirectory(tail, size);
+      if (r.entries) entries = r.entries;
+      else if (want >= size || r.need > 32 * 1048576) return null;
+      else want = Math.max(r.need + 4096, want * 2);
+    }
+    if (!entries) return null;
+    const list = entries.filter((e) => !e.dir && IMG_RE.test(e.name) && !/__MACOSX|(^|\/)\./.test(e.name) && (e.method === 0 || e.method === 8))
+      .sort((a, b) => natural(a.name, b.name));
+    if (!list.length) return null;
+    const src = await fromImages(list.map((e) => ({
+      name: e.name,
+      load: async () => {
+        let buf = await range(e.offset, 30 + e.nameLen + e.extraLen + e.comp + 512);
+        const ds = localDataStart(buf);
+        if (buf.length < ds + e.comp) buf = await range(e.offset, ds + e.comp);
+        const data = buf.subarray(ds, ds + e.comp);
+        return e.method === 0 ? data : inflateRaw(data);
+      },
+    })));
+    return src;
+  } catch { return null; }
 }
 
 async function openZip(bytes) {
@@ -139,17 +182,50 @@ async function openIssue(api, course, comic, onProgress) {
   const key = course.id + ':' + comic.id;
   let raw = await cacheGet(key); // já baixado antes? abre do disco
   const cached = !!raw;
+  if (!raw && (comic.format === 'cbz' || comic.format === 'cbr')) {
+    const ranged = await openZipRanged(api, course, comic);
+    if (ranged) { try { await ranged.probe(0); return ranged; } catch { ranged.destroy(); } } // 1ª página precisa abrir; senão baixa tudo
+  }
   if (!raw) raw = await api.getComicFile(course.id, comic.id, comic.format, onProgress);
   const bytes = raw instanceof Uint8Array ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : new Uint8Array(raw);
   if (!cached) cachePut(key, bytes); // em segundo plano; não atrasa a leitura
-  if (comic.format === 'pdf') return openPdf(bytes);
-  if (comic.format === 'cbr') {
+  return openBytes(comic.format, bytes);
+}
+
+async function openBytes(format, bytes) {
+  if (format === 'pdf') return openPdf(bytes);
+  if (format === 'cbr') {
     // alguns ".cbr" na verdade são ZIP: confere pela assinatura
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) return openZip(bytes);
     return openRar(bytes);
   }
-  if (comic.format === 'epub') return (await import('./book.js')).openEpub(bytes);
+  if (format === 'epub') return (await import('./book.js')).openEpub(bytes);
   return openZip(bytes);
+}
+
+// Capa = primeira página reduzida. Reaproveita os mesmos leitores de CBZ/CBR/PDF.
+async function coverBlob(format, bytes) {
+  return thumbFrom(await openBytes(format, bytes));
+}
+
+// Primeira página de uma fonte aberta -> miniatura; fecha a fonte no fim.
+async function thumbFrom(src) {
+  try {
+    const holder = document.createElement('div');
+    await src.render(0, holder);
+    const el = holder.firstElementChild;
+    if (!el) return null;
+    const w = el.naturalWidth || el.width;
+    const h = el.naturalHeight || el.height;
+    if (!w || !h) return null;
+    return await toThumb(el, w, h);
+  } finally { try { src.destroy && src.destroy(); } catch {} }
+}
+
+async function coverFromRanged(api, course, comic) {
+  const src = await openZipRanged(api, course, comic);
+  if (!src) return null;
+  return thumbFrom(src);
 }
 
 // ---------- telas ----------
@@ -161,13 +237,18 @@ export function openComics({ api, course, t, onClose, resume }) {
   document.body.appendChild(root);
   document.body.classList.add('cr-open');
 
-  const ctx = { comics: [], progress: {}, query: resume ? String(resume.title || '').slice(0, 60) : '', reader: null, favs: {}, filters: { format: '', status: '', sort: 'new', fav: false } };
+  const ctx = { comics: [], progress: {}, query: resume ? String(resume.title || '').slice(0, 60) : '', reader: null, favs: {}, filters: { format: '', status: '', sort: 'new', fav: false }, view: localStorage.getItem('lectern.shelfView') === 'editions' ? 'editions' : 'series', openSeries: null };
   if (api.getFavorites) api.getFavorites().then((f) => { ctx.favs = f || {}; if (root.querySelector('#cr-items')) paintItems(); });
   const onFav = (e) => { const { key, on } = e.detail; if (on) ctx.favs[key] = 1; else delete ctx.favs[key]; if (ctx.filters.fav && !on && root.querySelector('#cr-items')) paintItems(); };
   window.addEventListener('lectern:fav', onFav);
+  // a estante tem N capas por prateleira conforme a largura: ao girar o tablet, refaz
+  let rzT = 0;
+  const onResize = () => { clearTimeout(rzT); rzT = setTimeout(() => { if (!ctx.reader && root.querySelector('#cr-items')) paintItems(); }, 150); };
+  window.addEventListener('resize', onResize);
 
   const close = () => {
     window.removeEventListener('lectern:fav', onFav);
+    window.removeEventListener('resize', onResize);
     stopReader();
     root.remove();
     document.body.classList.remove('cr-open');
@@ -194,21 +275,95 @@ export function openComics({ api, course, t, onClose, resume }) {
       ${ctx.error ? `<div class="cr-empty">${esc(t('m.comics.err'))}<br><span class="m-muted">${esc(ctx.error)}</span><br><button class="m-chip" id="cr-retry">${esc(t('m.player.retry'))}</button></div>` : ''}
       ${!ctx.loading && !ctx.error && !ctx.comics.length ? `<div class="cr-empty">${esc(t('m.comics.empty'))}</div>` : ''}
       ${!ctx.loading && !ctx.error && ctx.comics.length && !list.length ? `<div class="cr-empty">${esc(t('m.comics.noMatch'))}${filtersOn ? `<button class="m-chip" id="cr-clear">${esc(t('m.comics.clearFilters'))}</button>` : ''}</div>` : ''}
-      ${list.map(({ c, i }) => {
-        const p = ctx.progress[String(c.id)];
-        return `<button class="cr-row" data-idx="${i}">
-          <span class="cr-cover f-${esc(c.format)}"><b>${esc(c.format.toUpperCase())}</b></span>
-          <span class="cr-meta"><b>${esc(nice(c))}</b>
-            <small>${c.size ? esc(fmtBytes(c.size)) : ''}${p ? `<span class="cr-pill">${esc(t('m.comics.stoppedAt', { n: p.page + 1 }))}</span>` : ''}</small></span>
-          <span class="m-fav cr-fav${ctx.favs && ctx.favs['m:' + course.id + ':' + c.id] ? ' on' : ''}" role="button" tabindex="0" data-fav="m:${esc(String(course.id))}:${esc(String(c.id))}" data-title="${esc(nice(c))}" aria-label="${esc(t('m.fav.toggle'))}">${ICON.heart}</span>
-          <span class="cr-go">${ICON.chev}</span>
-        </button>`;
-      }).join('')}
+      ${shelvesHtml(list)}
       ${!ctx.loading && !ctx.error && !ctx.done && ctx.comics.length ? `<button class="m-btn secondary" id="cr-more" ${ctx.loadingMore ? 'disabled' : ''}>${esc(ctx.loadingMore ? t('m.login.connecting') : t('m.comics.more'))}</button>` : ''}`;
     root.querySelector('#cr-more')?.addEventListener('click', loadMore);
     root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
     root.querySelector('#cr-clear')?.addEventListener('click', () => { ctx.filters.format = ''; ctx.filters.status = ''; root.querySelector('#cr-status').value = ''; paintItems(); });
     root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
+    root.querySelectorAll('.cr-stack').forEach((el) => { el.onclick = () => { ctx.openSeries = el.dataset.series; paintItems(); root.querySelector('.cr-list').scrollTop = 0; }; });
+    root.querySelector('#cr-series-back')?.addEventListener('click', () => { ctx.openSeries = null; paintItems(); });
+    root.querySelectorAll('[data-view]').forEach((el) => el.classList.toggle('on', el.dataset.view === ctx.view));
+    watchCovers();
+  }
+
+  // ---------- estante: capas em pé sobre prateleiras; no modo "Séries", edições da mesma série viram uma pilha ----------
+  const shelfCols = () => {
+    const w = (root.querySelector('.cr-list') || root).clientWidth - 32;
+    return Math.max(3, Math.min(8, Math.floor((w + 16) / (132 + 16))));
+  };
+  function bookHtml({ c, i }, label) {
+    const p = ctx.progress[String(c.id)];
+    const fav = ctx.favs && ctx.favs['m:' + course.id + ':' + c.id];
+    return {
+      top: `<div class="cr-slot"><button class="cr-row cr-book" data-idx="${i}" aria-label="${esc(nice(c))}">
+        <span class="cr-cover f-${esc(c.format)}" data-idx="${i}"><b>${esc(c.format.toUpperCase())}</b>${p ? `<i class="cr-tag">${esc(t('m.comics.pageTag', { n: p.page + 1 }))}</i>` : ''}</span>
+      </button>
+      <span class="m-fav cr-fav${fav ? ' on' : ''}" role="button" tabindex="0" data-fav="m:${esc(String(course.id))}:${esc(String(c.id))}" data-title="${esc(nice(c))}" aria-label="${esc(t('m.fav.toggle'))}">${ICON.heart}</span></div>`,
+      bottom: `<div class="cr-label"><span class="cr-bt">${esc(label || nice(c))}</span><span class="cr-bm">${esc(c.format.toUpperCase())}${c.size ? ' · ' + esc(fmtBytes(c.size)) : ''}</span></div>`,
+    };
+  }
+  function stackHtml(g) {
+    const top = g.items[0].item;
+    const started = g.items.filter((x) => ctx.progress[String(x.item.c.id)]);
+    const last = started.length ? started[started.length - 1] : null;
+    return {
+      top: `<div class="cr-slot"><button class="cr-stack" data-series="${esc(g.key)}" aria-label="${esc(g.name)} · ${esc(t('m.comics.nEd', { n: g.items.length }))}">
+        <span class="cr-pile" aria-hidden="true"><i></i><i></i></span>
+        <span class="cr-cover f-${esc(top.c.format)}" data-idx="${top.i}"><b>${esc(top.c.format.toUpperCase())}</b><i class="cr-tag cr-count-tag">${esc(t('m.comics.nEd', { n: g.items.length }))}</i></span>
+      </button></div>`,
+      bottom: `<div class="cr-label"><span class="cr-bt">${esc(g.name)}</span><span class="cr-bm">${esc(started.length ? t('m.comics.seriesReading', { n: last.num ?? started.length, k: started.length, total: g.items.length }) : t('m.comics.nEd', { n: g.items.length }))}</span></div>`,
+    };
+  }
+  function shelvesHtml(list) {
+    if (!list.length) return '';
+    let cells, head = '';
+    const groups = ctx.view === 'series' || ctx.openSeries ? groupSeries(list, ({ c }) => nice(c)) : null;
+    const open = ctx.openSeries && groups.find((g) => g.key === ctx.openSeries);
+    if (open) {
+      head = `<div class="cr-series-head"><button class="cr-btn" id="cr-series-back" aria-label="${esc(t('m.comics.seriesBack'))}">${ICON.back}</button><div><b>${esc(open.name)}</b><small>${esc(t('m.comics.nEd', { n: open.items.length }))}</small></div></div>`;
+      cells = open.items.map((x) => bookHtml(x.item, x.num != null ? '#' + String(x.num).padStart(2, '0') : null));
+    } else if (groups) {
+      if (ctx.openSeries) ctx.openSeries = null;
+      cells = groups.map((g) => (g.items.length > 1 ? stackHtml(g) : bookHtml(g.items[0].item, g.complete ? g.name + ' · ' + t('m.comics.complete') : g.name)));
+    } else cells = list.map((x) => bookHtml(x));
+    const cols = shelfCols();
+    let out = head;
+    for (let r = 0; r < cells.length; r += cols) {
+      const row = cells.slice(r, r + cols);
+      out += `<div class="cr-shelf" style="--cols:${cols}"><div class="cr-shelf-row">${row.map((x) => x.top).join('')}</div><div class="cr-board" aria-hidden="true"></div><div class="cr-shelf-row cr-labels">${row.map((x) => x.bottom).join('')}</div></div>`;
+    }
+    return out;
+  }
+
+  // Capas: as que já existem aparecem na hora; as outras só são geradas quando o item entra na tela.
+  let coverIO = null;
+  const showCover = (el, u) => { if (u && el.isConnected) { el.style.backgroundImage = `url("${u}")`; el.classList.add('has'); } };
+  function watchCovers() {
+    if (coverIO) coverIO.disconnect();
+    const visible = new Set();
+    const jobOf = (el) => {
+      const c = ctx.comics[Number(el.dataset.idx)];
+      return c && {
+        key: course.id + ':' + c.id, size: c.size || 0, format: c.format,
+        visible: () => visible.has(el) && el.isConnected && !ctx.reader,
+        busy: () => !!ctx.reader,
+        download: () => api.getComicFile(course.id, c.id, c.format),
+        ranged: (c.format === 'cbz' || c.format === 'cbr') && api.getComicRange ? () => coverFromRanged(api, course, c) : null,
+        extract: (bytes) => coverBlob(c.format, bytes),
+      };
+    };
+    const ask = (el, peek) => { const j = jobOf(el); if (j) getCover(j, { peek }).then((u) => showCover(el, u)); };
+    const els = [...root.querySelectorAll('.cr-cover')];
+    els.forEach((el) => ask(el, true)); // o que já está guardado, sem baixar nada
+    if (getCoverMode() === 'off' || !('IntersectionObserver' in window)) return;
+    coverIO = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) { visible.add(e.target); if (!e.target.classList.contains('has')) setTimeout(() => visible.has(e.target) && ask(e.target, false), 400); } // 400 ms parado na tela: rolar rápido não dispara downloads
+        else visible.delete(e.target);
+      }
+    });
+    els.forEach((el) => coverIO.observe(el));
   }
 
   function renderList() {
@@ -221,6 +376,9 @@ export function openComics({ api, course, t, onClose, resume }) {
             <button class="cr-btn" id="cr-back" aria-label="${esc(t('m.comics.back'))}">${ICON.back}</button>
             <div class="cr-title">${esc(course.title)}</div>
             <span class="cr-count" id="cr-count"></span>
+          </div>
+          <div class="cr-viewseg" role="group" aria-label="${esc(t('m.comics.groupBy'))}">
+            <button data-view="series">${esc(t('m.comics.vSeries'))}</button><button data-view="editions">${esc(t('m.comics.vEditions'))}</button>
           </div>
           <div class="cr-searchbox">
             ${ICON.search}
@@ -242,6 +400,7 @@ export function openComics({ api, course, t, onClose, resume }) {
         <div class="cr-list"><div class="cr-items" id="cr-items"></div></div>
       </div>`;
     root.querySelector('#cr-back').onclick = close;
+    root.querySelectorAll('[data-view]').forEach((el) => { el.onclick = () => { ctx.view = el.dataset.view; ctx.openSeries = null; try { localStorage.setItem('lectern.shelfView', ctx.view); } catch {} paintItems(); }; });
     // a busca vai para o Telegram (rápida mesmo em canais com dezenas de milhares de edições)
     const q = root.querySelector('#cr-search');
     q.oninput = () => { ctx.query = q.value; root.querySelector('#cr-clearq').hidden = !q.value; clearTimeout(ctx.searchT); ctx.searchT = setTimeout(() => { loadList(true); }, 400); };
@@ -252,10 +411,15 @@ export function openComics({ api, course, t, onClose, resume }) {
     paintItems();
   }
 
+  // Sem resposta do Telegram em 20 s o carregamento não fica girando para sempre: tenta de novo uma vez e, se falhar, mostra o erro com "tentar de novo".
+  const withTimeout = (p, ms) => { let to; return Promise.race([p, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('TIMEOUT')), ms); })]).finally(() => clearTimeout(to)); };
   const pageOf = async (offsetId) => {
-    if (api.getComicsPage) return api.getComicsPage(course.id, { limit: 60, offsetId, search: ctx.query.trim() });
-    const all = await api.getComics(course.id);
-    return { items: all, nextOffset: 0, done: true };
+    if (!api.getComicsPage) {
+      const all = await api.getComics(course.id);
+      return { items: all, nextOffset: 0, done: true };
+    }
+    const go = () => withTimeout(api.getComicsPage(course.id, { limit: 60, offsetId, search: ctx.query.trim() }), 20000);
+    try { return await go(); } catch (e) { if (e.message !== 'TIMEOUT') throw e; return go(); }
   };
 
   async function loadList(keepFocus) {

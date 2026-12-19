@@ -76,7 +76,41 @@ class SyncService {
   get signedIn() { return !!(this.store.getSecret('syncRefresh') && this.uid); }
 
   status() {
-    return { signedIn: this.signedIn, email: this.store.data.sync ? this.store.data.sync.email : '', lastSync: this.store.data.sync ? this.store.data.sync.lastSync : 0 };
+    const s = this.store.data.sync || {};
+    return { signedIn: this.signedIn, email: s.email || '', lastSync: s.lastSync || 0, error: s.error || '', verified: !!s.verified };
+  }
+
+  // O que este aparelho sincroniza com a conta (só indica se existe, nunca o valor).
+  summary() {
+    return { progress: true, tmdb: !!this.store.getSecret('tmdb'), telegramKeys: !!(this.store.getSecret('apiId') && this.store.getSecret('apiHash')), phone: !!this.store.getSecret('phone') };
+  }
+
+  // Pede o e-mail de confirmação; refreshVerified() lê se já foi confirmado.
+  async sendVerification() {
+    await this._post(`${AUTH}:sendOobCode?key=${CONFIG.apiKey}`, { requestType: 'VERIFY_EMAIL', idToken: await this._token() });
+  }
+  async refreshVerified() {
+    const j = await this._post(`${AUTH}:lookup?key=${CONFIG.apiKey}`, { idToken: await this._token() });
+    const v = !!(j.users && j.users[0] && j.users[0].emailVerified);
+    this.store.data.sync = { ...(this.store.data.sync || {}), verified: v };
+    this.store.save();
+    return v;
+  }
+
+  async changePassword(newPassword) {
+    if (String(newPassword || '').length < 6) throw new Error('WEAK_PASSWORD');
+    const j = await this._post(`${AUTH}:update?key=${CONFIG.apiKey}`, { idToken: await this._token(), password: newPassword, returnSecureToken: true });
+    this._saveSession(j);
+    return true;
+  }
+
+  // Exclui da conta o documento com todos os dados e a própria conta de login; os dados locais ficam no aparelho.
+  async deleteAccount() {
+    const tok = await this._token();
+    const r = await fetch(DOC(this.uid), { method: 'DELETE', headers: { Authorization: 'Bearer ' + tok } });
+    if (!r.ok && r.status !== 404) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+    await this._post(`${AUTH}:delete?key=${CONFIG.apiKey}`, { idToken: tok });
+    return this.signOut();
   }
 
   async _post(url, body) {
@@ -117,6 +151,7 @@ class SyncService {
     clearTimeout(this._timer);
     this.store.delSecret('syncRefresh');
     this.store.delSecret('syncUid');
+    this.store.delSecret('phone'); // o telefone da conta não fica no aparelho depois de sair
     this._idToken = null;
     this.store.data.sync = {};
     this.store.save();
@@ -138,9 +173,10 @@ class SyncService {
     const j = await r.json();
     if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
     const f = j.fields || {};
-    const tg = f.tgApiId && f.tgApiHash ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
+    const tg = f.tgApiId && f.tgApiId.stringValue && f.tgApiHash && f.tgApiHash.stringValue ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
     const tmdb = f.tmdb && f.tmdb.stringValue ? String(f.tmdb.stringValue) : '';
-    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb };
+    const phone = f.tgPhone && f.tgPhone.stringValue ? String(f.tgPhone.stringValue) : '';
+    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb, phone };
   }
 
   async _putRemote(state, at) {
@@ -175,6 +211,25 @@ class SyncService {
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
   }
 
+  // Telefone do login do Telegram (só o número, sem código nem sessão) no documento privado da conta,
+  // para o próximo aparelho já vir preenchido. Vazio = apaga da conta.
+  async _putPhone(phone) {
+    if (phone && !normalizePhone(phone)) return; // nunca sobe lixo
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tgPhone', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tgPhone: { stringValue: String(phone || '') } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  // Esquecer o telefone: apaga neste aparelho e na conta (se estiver logada).
+  async forgetPhone() {
+    this.store.delSecret('phone');
+    if (this.signedIn) await this._putPhone('');
+    return true;
+  }
+
   _local() {
     const d = this.store.data;
     return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds, comics: d.comics || {}, favorites: d.favorites || {} };
@@ -198,6 +253,10 @@ class SyncService {
       const rt = (remote && remote.tmdb) || '';
       if (rt && !lt) this.store.setSecret('tmdb', rt);          // outro aparelho já cadastrou: usa aqui
       else if (lt && lt !== rt) await this._putTmdb(lt);        // este aparelho tem e a conta não
+      const lp = this.store.getSecret('phone') || '';
+      const rp = (remote && remote.phone) || '';
+      if (rp && !lp) this.store.setSecret('phone', rp);
+      else if (lp && lp !== rp) await this._putPhone(lp);
       d.sync = { ...(d.sync || {}), lastSync: now, error: '' };
       if (this.store._write) this.store._write(this.store.file, d); else this.store.flush();
     } catch (e) {
@@ -214,4 +273,10 @@ class SyncService {
   }
 }
 
-module.exports = { SyncService, mergeState };
+// Telefone no formato internacional: + e 8 a 15 dígitos (espaços, parênteses e traços são ignorados).
+function normalizePhone(p) {
+  const v = String(p || '').replace(/[\s().-]/g, '');
+  return /^\+\d{8,15}$/.test(v) ? v : '';
+}
+
+module.exports = { SyncService, mergeState, normalizePhone };

@@ -206,6 +206,7 @@ function startLogin() {
   show('screen-login');
   if (!$('#phone').value) $('#phone').value = localStorage.getItem('lectern-phone') || ''; // remembered on this computer only
   paneLogin('loginPhone');
+  if (!$('#phone').value) api.getPhone().then((p) => { if (p && !$('#phone').value) $('#phone').value = p; }).catch(() => {}); // vindo da conta Lectern
   api.login();
 }
 function paneLogin(id) {
@@ -282,7 +283,7 @@ $$('[data-submit]').forEach((b) => b.onclick = () => {
   const el = $(kind === 'phone' ? '#phone' : kind === 'code' ? '#code' : '#password');
   $('#loginErr').textContent = '';
   api.submit(kind, el.value.trim());
-  if (kind === 'phone') localStorage.setItem('lectern-phone', el.value.trim()); // a wrong code or password must not erase the phone
+  if (kind === 'phone') { localStorage.setItem('lectern-phone', el.value.trim()); api.setPhone(el.value.trim()).catch(() => {}); } // a wrong code or password must not erase the phone
   else el.value = '';
   paneLogin('loginWait');
 });
@@ -350,6 +351,7 @@ function go(page, opts = {}) {
   if (page === 'drive') return openDrive();
   state.view = { type: page };
   if (!opts.keepQuery) { state.query = ''; $('#search').value = ''; }
+  const app = $('#screen-main'); app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
   renderPage();
 }
 
@@ -491,22 +493,32 @@ function bindCards(root = $('#content')) {
 }
 
 // ---------- Home
+function heroCard(c, p) {
+  return `<div class="dh-hero" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
+    <div class="dh-body"><div class="dh-eyebrow">${esc(t('home.continue'))}</div><h2>${esc(courseTitle(c))}</h2>
+    <p class="dh-sub">${esc(t('resume.done', { done: p.done, total: p.total }))} · ${p.pct}%</p>
+    <div class="thin"><i style="width:${p.pct}%"></i></div>
+    <button class="dh-play" type="button">${I.play || '▶'} ${esc(t('home.continue'))}</button></div></div>`;
+}
 function renderHome() {
   const list = visibleCourses();
   const prog = inProgress();
   const first = state.me && state.me.name ? state.me.name.split(' ')[0] : '';
   let html = `<div class="hello"><h2>${esc(first ? t('home.helloName', { name: first }) : t('home.hello'))}</h2><span class="muted">${esc(prog.length ? t('home.continueSub') : t('home.startSub'))}</span></div>`;
-  if (prog.length) {
-    html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.continue'))}</h2></div><div class="resume-row">${prog.slice(0, 3).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
+  if (prog.length) html += heroCard(prog[0].c, prog[0].p);
+  if (prog.length > 1) {
+    html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('tab.doing'))}</h2></div><div class="dh-row">${prog.slice(1, 9).map(({ c, p }) => resumeCard(c, p)).join('')}</div></div>`;
   }
-  // the courses already shown in the "continue" row are not repeated in the grid below
-  const rest = prog.slice(3).map((x) => x.c).concat(list.filter((c) => !courseProgress(c).started));
-  const recent = (rest.length ? rest : list).slice(0, 6);
-  html += `<div class="section"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
-  html += recent.length ? `<div class="cgrid">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
+  // o que já aparece acima não se repete na prateleira de cursos
+  const shown = new Set(prog.slice(0, 9).map((x) => x.c.id));
+  const rest = list.filter((c) => !shown.has(c.id));
+  const recent = (rest.length ? rest : list).slice(0, 8);
+  html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
+  html += recent.length ? `<div class="dh-row wide">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
   html += '</div>';
   $('#content').innerHTML = html;
   bindCards();
+  $$('.dh-hero', $('#content')).forEach((el) => el.onclick = () => openCourse(el.dataset.id));
   bindDismiss($('#content'));
   $$('#content [data-go]').forEach((a) => a.onclick = () => go(a.dataset.go));
 }
@@ -541,9 +553,19 @@ async function renderAccount() {
   try { st = await api.syncStatus(); } catch {}
   const when = st.lastSync ? new Date(st.lastSync).toLocaleString(LANG) : t('acc.never');
   const up = state.accMode === 'up';
+  let sum = {}, verified = !!st.verified;
+  if (st.signedIn) { try { sum = await api.syncSummary(); } catch {} api.syncRefreshVerified().then((v) => { if (v !== verified && $('#accVerified')) renderAccount(); }).catch(() => {}); }
+  const sumTxt = [t('acc.sumProgress'), sum.tmdb && 'TMDB', sum.telegramKeys && 'API ID/Hash', sum.phone && t('acc.sumPhone')].filter(Boolean).join(', ');
+  const tgTxt = state.me ? t('acc.tgOk', { name: state.me.name || state.me.username || '' }) : t('acc.tgNo');
   $('#content').innerHTML = '<div class="card acc-card">' + (st.signedIn
-    ? `<p class="muted">${esc(t('acc.help'))}</p><p><span class="dot-ok"></span><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
-       <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button></div>`
+    ? `<p class="muted">${esc(t('acc.help'))}</p><p><span class="dot-ok"></span><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small>${st.error ? `<br><small class="error">${esc(t('acc.syncErr', { msg: st.error }))}</small>` : ''}</p>
+       <p class="muted" style="margin:0 0 6px"><small>${esc(t('acc.summary'))} ${esc(sumTxt)}</small></p>
+       <p class="muted" style="margin:0 0 6px"><small>${esc(tgTxt)}</small></p>
+       <p class="muted" id="accVerified" style="margin:0 0 12px"><small>${esc(t(verified ? 'acc.verified' : 'acc.unverified'))}</small>${verified ? '' : ` <button class="btn link" id="accVerify">${esc(t('acc.verifySend'))}</button>`}</p>
+       <p class="muted" style="margin-bottom:4px">${esc(t('acc.phoneLabel'))}</p><div class="row" style="gap:8px;margin-bottom:12px"><input id="accPhone" type="tel" autocomplete="tel" placeholder="+5511999999999" style="flex:1"><button class="btn" id="accPhoneSave">${esc(t('acc.phoneSave'))}</button></div>
+       <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button><button class="btn" id="accForget">${esc(t('acc.forgetPhone'))}</button></div>
+       <p class="muted" style="margin:16px 0 4px">${esc(t('acc.changePass'))}</p><div class="row" style="gap:8px"><span class="pw" style="flex:1"><input id="accNewPass" type="password" autocomplete="new-password" placeholder="${esc(t('acc.newPass'))}">${eyeBtn('accNewPass')}</span><button class="btn" id="accChangePass">${esc(t('acc.changePass'))}</button></div>
+       <div class="row" style="margin-top:18px"><button class="btn" id="accDelete" style="color:#e5484d">${esc(t('acc.deleteAccount'))}</button></div>`
     : `<p class="muted">${esc(t('acc.help'))}</p>
        <div class="acc-form"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username" value="${esc(state.accEmail || '')}">
        <span class="pw"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="${up ? 'new-password' : 'current-password'}">${eyeBtn('accPass')}</span>
@@ -586,7 +608,29 @@ async function renderAccount() {
     $$('.acc-form input').forEach((i) => i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') $('#accGo').click(); }));
   }
   if ($('#accSync')) $('#accSync').onclick = (e) => run(e.target, () => api.syncNow());
-  if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); renderAccount(); };
+  if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); localStorage.removeItem('lectern-phone'); renderAccount(); };
+  if ($('#accPhone')) {
+    api.getPhone().then((p) => { if (p && !$('#accPhone').value) $('#accPhone').value = p; }).catch(() => {});
+    $('#accPhoneSave').onclick = async () => {
+      const v = $('#accPhone').value.trim().replace(/[\s()-]/g, '');
+      if (v && !/^\+\d{8,15}$/.test(v)) return toast(t('acc.phoneBad'), 5000);
+      await api.setPhone(v).catch(() => {});
+      localStorage.setItem('lectern-phone', v);
+      toast(t('acc.phoneSaved'));
+    };
+  }
+  const reloginMsg = (e) => /CREDENTIAL_TOO_OLD|TOKEN_EXPIRED/.test(e.message || '') ? t('acc.reloginNeeded') : t('acc.err', { msg: e.message });
+  if ($('#accVerify')) $('#accVerify').onclick = async () => { try { await api.syncSendVerification(); toast(t('acc.verifySent'), 5000); } catch (e) { toast(reloginMsg(e), 6000); } };
+  if ($('#accChangePass')) $('#accChangePass').onclick = async () => {
+    const v = $('#accNewPass').value;
+    if (v.length < 6) return toast(t('acc.weak'), 5000);
+    try { await api.syncChangePassword(v); $('#accNewPass').value = ''; toast(t('acc.passChanged')); } catch (e) { toast(reloginMsg(e), 6000); }
+  };
+  if ($('#accDelete')) $('#accDelete').onclick = async () => {
+    if (!confirm(t('acc.deleteConfirm'))) return;
+    try { await api.syncDeleteAccount(); localStorage.removeItem('lectern-phone'); renderAccount(); } catch (e) { toast(reloginMsg(e), 6000); }
+  };
+  if ($('#accForget')) $('#accForget').onclick = async () => { if (!confirm(t('acc.forgetPhoneConfirm'))) return; await api.forgetPhone().catch(() => {}); localStorage.removeItem('lectern-phone'); if ($('#accPhone')) $('#accPhone').value = ''; toast(t('acc.ok')); };
 }
 async function loadAfterSync() {
   const prog = await api.getProgress();

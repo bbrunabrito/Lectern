@@ -93,6 +93,14 @@ async function boot() {
   h('syncStatus', () => sync.status());
   h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
   h('syncSignOut', () => sync.signOut());
+  h('syncSummary', () => sync.summary());
+  h('syncSendVerification', () => sync.sendVerification());
+  h('syncRefreshVerified', () => sync.refreshVerified());
+  h('syncChangePassword', (p) => sync.changePassword(p));
+  h('syncDeleteAccount', () => sync.deleteAccount());
+  h('getPhone', () => store.getSecret('phone') || '');
+  h('setPhone', (v) => { const p = String(v || '').trim(); if (p) store.setSecret('phone', p); else store.delSecret('phone'); if (sync.signedIn) sync.sync().catch(() => {}); return true; });
+  h('forgetPhone', () => sync.forgetPhone());
   h('syncResetPassword', (email) => sync.resetPassword(email));
   h('syncNow', () => sync.sync());
   h('setHidden', (courseId, on) => store.setHidden(String(courseId), !!on));

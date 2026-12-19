@@ -1,0 +1,119 @@
+/* =====================================================================
+   Lectern Design System — tokens (fonte única de cor, forma e movimento)
+   Camadas:  1) primitivas (--ds-*)  2) semânticas (--bg, --text…)  3) apelidos
+   dos apps antigos, para as telas existentes migrarem sem quebrar.
+   Para mudar o visual do celular E do desktop: edite só este arquivo.
+   ===================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- 1. primitivas: tema escuro ---- */
+  --ds-ink-0: #05060A;   /* mais fundo: sidebar */
+  --ds-ink-1: #0B0C10;   /* página */
+  --ds-ink-2: #14161D;   /* cartão */
+  --ds-ink-3: #1C1F29;   /* elevado */
+  --ds-ink-4: #272B38;   /* hover / trilho */
+  --ds-fg-1: #F2F3F7;    /* texto */
+  --ds-fg-2: #C5C9D8;    /* texto suave */
+  --ds-fg-3: #9AA0B2;    /* texto secundário */
+  --ds-fg-4: #6B7185;    /* desativado */
+  --ds-line: rgba(255, 255, 255, .08);
+  --ds-brand: #7C8CFF;
+  --ds-brand-hi: #98A5FF;
+  --ds-brand-ink: #0B0C10;     /* texto sobre a marca */
+  --ds-violet: #A855F7;
+  --ds-ok: #34D399;
+  --ds-warn: #FB923C;
+  --ds-danger: #F87171;
+  --ds-gold: #E6B450;
+
+  /* ---- forma, espaço, movimento ---- */
+  --ds-r-xs: 8px; --ds-r-sm: 10px; --ds-r-md: 14px; --ds-r-lg: 18px; --ds-r-xl: 26px; --ds-r-pill: 999px;
+  --ds-sp-1: 4px; --ds-sp-2: 8px; --ds-sp-3: 12px; --ds-sp-4: 16px; --ds-sp-5: 24px; --ds-sp-6: 32px; --ds-sp-7: 48px;
+  --ds-ease: cubic-bezier(.2, .8, .2, 1);
+  --ds-spring: cubic-bezier(.2, 1.5, .4, 1);
+  --ds-dur-1: .15s; --ds-dur-2: .25s; --ds-dur-3: .5s;
+  --ds-font: 'Urbanist', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  /* ---- Aurora: fundo, vidro, brilho, sombras ---- */
+  --aurora-a: rgba(124, 140, 255, .20);
+  --aurora-b: rgba(168, 85, 247, .13);
+  --grid: rgba(255, 255, 255, .028);
+  --glass: rgba(16, 18, 24, .78);
+  --glow: 0 0 0 1px rgba(124, 140, 255, .35), 0 10px 34px rgba(124, 140, 255, .22);
+  --ds-shadow-1: 0 6px 18px rgba(0, 0, 0, .28);
+  --ds-shadow-2: 0 16px 40px rgba(0, 0, 0, .45);
+  --ds-grad-brand: linear-gradient(135deg, var(--ds-brand), var(--ds-violet));
+  --ds-ring: 0 0 0 3px rgba(124, 140, 255, .35);
+
+  /* ---- 2. semânticas (o que as telas usam) ---- */
+  --bg: var(--ds-ink-1);
+  --surface: var(--ds-ink-2);
+  --elevated: var(--ds-ink-3);
+  --bar: #101218;
+  --border: var(--ds-line);
+  --text: var(--ds-fg-1);
+  --text-2: var(--ds-fg-3);
+  --text-soft: var(--ds-fg-2);
+  --accent: var(--ds-brand);
+  --accent-hi: var(--ds-brand-hi);
+  --on-accent: var(--ds-brand-ink);
+  --success: var(--ds-ok);
+  --danger: var(--ds-danger);
+
+  /* ---- 3. apelidos do desktop (renderer/styles.css) ---- */
+  --black: var(--ds-ink-0);
+  --surface2: var(--ds-ink-3);
+  --surface3: var(--ds-ink-4);
+  --line: var(--ds-line);
+  --text2: var(--ds-fg-2);
+  --muted: var(--ds-fg-3);
+  --faint: var(--ds-fg-4);
+  --accent-h: var(--ds-brand-hi);
+  --accent-soft: rgba(124, 140, 255, .16);
+  --ok: var(--ds-ok);
+  --purple: var(--ds-violet);
+  --orange: var(--ds-warn);
+  --r-lg: var(--ds-r-lg); --r: var(--ds-r-md); --r-sm: var(--ds-r-sm);
+  --font: var(--ds-font);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ds-ink-0: #E9EBF4;
+  --ds-ink-1: #F4F5FA;
+  --ds-ink-2: #FFFFFF;
+  --ds-ink-3: #E9EBF4;
+  --ds-ink-4: #DCDFEC;
+  --ds-fg-1: #14161D;
+  --ds-fg-2: #383D4E;
+  --ds-fg-3: #5A6074;
+  --ds-fg-4: #8B91A5;
+  --ds-line: rgba(16, 20, 45, .12);
+  --ds-brand: #4251DD;
+  --ds-brand-hi: #3B49C9;
+  --ds-brand-ink: #FFFFFF;
+  --ds-ok: #059669;
+  --ds-danger: #B91C1C;
+  --ds-gold: #8A4F14;
+
+  --aurora-a: rgba(75, 91, 230, .13);
+  --aurora-b: rgba(168, 85, 247, .08);
+  --grid: rgba(20, 22, 29, .035);
+  --glass: rgba(255, 255, 255, .82);
+  --glow: 0 0 0 1px rgba(75, 91, 230, .3), 0 10px 30px rgba(75, 91, 230, .16);
+  --ds-shadow-1: 0 6px 18px rgba(20, 24, 60, .12);
+  --ds-shadow-2: 0 16px 40px rgba(20, 24, 60, .22);
+  --ds-ring: 0 0 0 3px rgba(75, 91, 230, .3);
+  --bar: #FFFFFF;
+  --accent-soft: rgba(75, 91, 230, .12);
+}
+
+/* Áreas sobre imagem/vídeo ficam escuras nos dois temas */
+.ds-on-media {
+  --text: #F2F3F7; --text-2: #9AA0B2; --text-soft: #C5C9D8;
+  --surface: #14161D; --elevated: #1C1F29; --border: rgba(255, 255, 255, .08);
+  --accent: #7C8CFF; --on-accent: #0B0C10;
+  color: var(--text);
+}

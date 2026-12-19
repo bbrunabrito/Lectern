@@ -1,11 +1,13 @@
 {
-  "versionCode": 9,
-  "versionName": "2.7",
+  "versionCode": 13,
+  "versionName": "3.0.1",
   "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Tema claro e escuro, login renovado (criar conta, mostrar senha, esqueci minha senha) e Início com saudação, busca e atalhos.",
+  "notes": "Correções na atualização: o aviso de nova versão volta a aparecer, some depois de atualizar e mostra o erro quando não dá para consultar. Na 3.0 veio o visual novo.",
   "desktop": {
-    "version": "1.1.0",
-    "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.1.0",
-    "notes": "Tema claro e escuro, login e conta renovados, miniatura do vídeo e transmissão para a TV."
-  }
+    "version": "1.2.0",
+    "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.2.0",
+    "notes": "Visual novo (Aurora): sidebar de vidro, botões novos e Início com destaque grande e prateleiras; telefone do Telegram salvo na conta e tela de conta completa."
+  },
+  "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
+  "sha256": "3b1eb26d8a23e8f86f21c55a14932781a3e75941bb1fdaca10b8af98ce02ca1c"
 }

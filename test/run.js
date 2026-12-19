@@ -508,6 +508,68 @@ function get(url, headers = {}) {
     } finally { global.fetch = realFetch; }
   });
 
+  await ok('conta: telefone do Telegram sobe, chega em outro aparelho e pode ser esquecido', async () => {
+    const { SyncService } = require('../core/sync');
+    let doc = null;
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      const body = o.body ? JSON.parse(o.body) : null;
+      if (o.method === 'PATCH') { doc = { fields: { ...(doc ? doc.fields : {}), ...body.fields } }; return { ok: true, status: 200, json: async () => ({}) }; }
+      return doc ? { ok: true, status: 200, json: async () => doc } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const mk = () => {
+      const secrets = { syncRefresh: 'r', syncUid: 'u' };
+      const store = { data: { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, sync: {} }, file: 'x',
+        getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret: (k) => { delete secrets[k]; }, save() {}, flush() {} };
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      return { s, store };
+    };
+    try {
+      const a = mk(); a.store.setSecret('phone', '+5511999990000');
+      await a.s.sync();
+      const b = mk();
+      await b.s.sync();
+      assert.strictEqual(b.store.getSecret('phone'), '+5511999990000');
+      assert.ok(!('session' in doc.fields), 'a sessão do Telegram não sobe');
+      await b.s.forgetPhone();
+      assert.strictEqual(b.store.getSecret('phone'), null);
+      const c = mk(); await c.s.sync();
+      assert.strictEqual(c.store.getSecret('phone'), null, 'apagado na conta');
+      b.store.setSecret('phone', 'x'); b.s.signOut();
+      assert.strictEqual(b.store.getSecret('phone'), null, 'sair da conta apaga o telefone local');
+    } finally { global.fetch = realFetch; }
+  });
+
+  await ok('conta: trocar senha, confirmar e-mail, excluir conta e validar telefone', async () => {
+    const { SyncService, normalizePhone } = require('../core/sync');
+    assert.strictEqual(normalizePhone('+55 (11) 99999-0000'), '+5511999990000');
+    assert.strictEqual(normalizePhone('11999990000'), '');
+    const calls = [];
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      calls.push((o.method || 'GET') + ' ' + url.replace(/\?.*/, '').split('/').slice(-2).join('/'));
+      if (/accounts:lookup/.test(url)) return { ok: true, status: 200, json: async () => ({ users: [{ emailVerified: true }] }) };
+      if (/accounts:update/.test(url)) return { ok: true, status: 200, json: async () => ({ idToken: 'n', refreshToken: 'novo', localId: 'u', expiresIn: '3600' }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const secrets = { syncRefresh: 'r', syncUid: 'u', phone: '+5511999990000', tmdb: 'k' };
+    const store = { data: { sync: { email: 'a@b.c' } }, file: 'x', getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret: (k) => { delete secrets[k]; }, save() {}, flush() {} };
+    try {
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      assert.deepStrictEqual(s.summary(), { progress: true, tmdb: true, telegramKeys: false, phone: true });
+      await assert.rejects(() => s.changePassword('123'));
+      await s.changePassword('123456');
+      assert.strictEqual(secrets.syncRefresh, 'novo');
+      assert.strictEqual(await s.refreshVerified(), true);
+      assert.strictEqual(s.status().verified, true);
+      await s.deleteAccount();
+      assert.ok(calls.some((c) => c.startsWith('DELETE ')), 'apaga o documento');
+      assert.ok(calls.some((c) => /accounts:delete/.test(c)), 'apaga a conta de login');
+      assert.strictEqual(s.signedIn, false);
+      assert.strictEqual(secrets.phone, undefined);
+    } finally { global.fetch = realFetch; }
+  });
+
   await ok('quadrinhos: página lida de cada edição se junta pela mais recente', async () => {
     const { mergeState } = require('../core/sync');
     const m = mergeState({ comics: { c: { 1: { page: 5, at: 10 } } } }, { comics: { c: { 1: { page: 9, at: 20 }, 2: { page: 1, at: 5 } } } }, 0, 0);
@@ -653,4 +715,75 @@ ok('tipos: escolha explícita define biblioteca, e sincroniza pelo mais recente'
   assert.strictEqual(svc._kindOf('2', 'Animes AniCat'), 'anime');
   const m = mergeState({ kinds: { a: { kind: 'movie', at: 1 } } }, { kinds: { a: { kind: 'series', at: 2 } } }, 0, 0);
   assert.strictEqual(m.kinds.a.kind, 'series');
+});
+
+ok('zip por trechos: índice lido só do fim do arquivo (comentário, arquivo pequeno, índice fora do trecho)', async () => {
+  const JSZip = require('jszip');
+  const { parseCentralDirectory, localDataStart } = require('../core/zip-index');
+  const zlib = require('zlib');
+  const mk = async (n, comment, store) => {
+    const z = new JSZip();
+    for (let i = 0; i < n; i++) z.file(`p/${i + 1}.jpg`, crypto.randomBytes(300 + i), store ? { compression: 'STORE' } : { compression: 'DEFLATE' });
+    z.file('p/', null, { dir: true });
+    return z.generateAsync({ type: 'uint8array', comment });
+  };
+  // pequeno, com comentário, trecho = arquivo inteiro
+  const a = await mk(3, 'um comentário qualquer', true);
+  let r = parseCentralDirectory(a, a.length);
+  assert.deepStrictEqual(r.entries.filter((e) => !e.dir).map((e) => e.name), ['p/1.jpg', 'p/2.jpg', 'p/3.jpg']);
+  // cada entrada aponta para os dados certos
+  const e1 = r.entries.find((e) => e.name === 'p/2.jpg');
+  const ds = localDataStart(a.subarray(e1.offset, e1.offset + 30 + e1.nameLen + e1.extraLen + 100));
+  assert.strictEqual(e1.size, 301);
+  assert.strictEqual(a.subarray(e1.offset + ds, e1.offset + ds + e1.comp).length, 301);
+  // arquivo maior, trecho curto: pede mais; depois com o trecho certo lê tudo (deflate confere)
+  const b = await mk(400, 'c'.repeat(100), false);
+  const small = parseCentralDirectory(b.subarray(b.length - 200), b.length);
+  assert.ok(small.need > 200 && !small.entries);
+  r = parseCentralDirectory(b.subarray(b.length - small.need), b.length);
+  assert.strictEqual(r.entries.filter((e) => !e.dir).length, 400);
+  const e = r.entries.find((x) => x.name === 'p/10.jpg');
+  const start = e.offset + localDataStart(b.subarray(e.offset, e.offset + 30 + e.nameLen + e.extraLen + 64));
+  const raw = e.method === 8 ? zlib.inflateRawSync(Buffer.from(b.subarray(start, start + e.comp))) : b.subarray(start, start + e.comp);
+  assert.strictEqual(raw.length, 309);
+  // não é ZIP
+  assert.throws(() => parseCentralDirectory(new Uint8Array(1000), 1000), /NOT_ZIP/);
+});
+
+ok('quadrinhos: agrupa edições pela série a partir do nome do arquivo', async () => {
+  const { parseSeries, groupSeries } = await import('../mobile/src/ui/series.js');
+  const d = parseSeries('Dominó - Prodígios (2019) (Completa) (#05 ed).cbr');
+  assert.strictEqual(d.name, 'Dominó - Prodígios (2019)');
+  assert.strictEqual(d.num, null); // "Completa": o arquivo é a série inteira
+  const e = parseSeries('Dominó - Prodígios (2019) (#03 ed).cbr');
+  assert.strictEqual(e.key, d.key);
+  assert.strictEqual(e.num, 3);
+  assert.strictEqual(parseSeries('O Que Aconteceria Se Magia (2018) (MdHQ-Renegados).cbr').name, 'O Que Aconteceria Se Magia (2018)');
+  assert.strictEqual(parseSeries('Saga_Vol. 2.cbz').num, 2);
+  assert.strictEqual(parseSeries('Turma da Monica nº 12.pdf').name, 'Turma da Monica');
+  const g = groupSeries([
+    { title: 'Batman #2.cbz' }, { title: 'Matteo Ricci Na Cidade Proibida.cbr' }, { title: 'BATMAN #1.cbz' }, { title: 'Batman #10.cbz' },
+  ]);
+  assert.deepStrictEqual(g.map((x) => x.items.length), [3, 1]);
+  assert.deepStrictEqual(g[0].items.map((x) => x.num), [1, 2, 10]);
+});
+
+// ---- Design system: contraste dos tokens (WCAG AA) nos dois temas, e CSS sem cor solta de marca ----
+ok('design: tokens com contraste AA nos dois temas', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'design', 'tokens.css'), 'utf8');
+  const block = (re) => css.match(re)[1];
+  const dark = block(/:root \{([\s\S]*?)\n\}/), light = block(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/);
+  const get = (b, k, base = {}) => { const m = b.match(new RegExp('--' + k + ':\\s*(#[0-9A-Fa-f]{6})')); return m ? m[1] : base[k]; };
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const d = {}; for (const k of ['ds-ink-1', 'ds-ink-2', 'ds-ink-3', 'ds-fg-1', 'ds-fg-2', 'ds-fg-3', 'ds-brand', 'ds-brand-hi', 'ds-brand-ink', 'ds-ok', 'ds-danger']) d[k] = get(dark, k);
+  const l = {}; for (const k of Object.keys(d)) l[k] = get(light, k, d);
+  for (const [name, th] of [['escuro', d], ['claro', l]]) {
+    for (const bg of ['ds-ink-1', 'ds-ink-2', 'ds-ink-3']) {
+      for (const fg of ['ds-fg-1', 'ds-fg-2', 'ds-fg-3', 'ds-brand', 'ds-brand-hi', 'ds-danger']) {
+        assert.ok(ratio(th[fg], th[bg]) >= 4.5, `${name}: ${fg} sobre ${bg} = ${ratio(th[fg], th[bg]).toFixed(2)}`);
+      }
+    }
+    assert.ok(ratio(th['ds-brand-ink'], th['ds-brand']) >= 4.5, `${name}: texto sobre a marca`);
+  }
 });

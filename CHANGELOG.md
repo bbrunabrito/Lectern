@@ -5,6 +5,11 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Desktop (Windows)
 
+### 1.2.0 — 2026-12-19
+- Visual novo (Aurora): sidebar de vidro, botões com degradê, foco luminoso e Início com destaque grande e prateleiras. Usa o mesmo design system do celular (`design/`).
+- O telefone do login do Telegram também fica salvo na conta Lectern: ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
+- Tela de conta: campo do telefone, trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que é sincronizado, erro da última sincronização, validação do telefone (formato internacional) e status do Telegram.
+
 ### 1.1.0 — 2026-12-09
 - Tema claro, escuro ou seguindo o sistema (menu do usuário).
 - Login do Telegram guarda o telefone no computador e tem botão de mostrar/ocultar senha.
@@ -17,6 +22,39 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 - Primeira versão do instalador para Windows.
 
 ## Celular (Android)
+
+### 3.0.1 — 2026-12-19
+- Verificar atualização volta a funcionar: a consulta de versão era bloqueada e o app dizia "versão mais recente" mesmo com versão nova (corrigido também no servidor, então quem está na 2.9 já enxerga as novas).
+- O aviso de nova versão some assim que você atualiza, em vez de ficar até 6 horas na tela.
+- Quando não dá para consultar, "Verificar atualização" avisa o erro em vez de dizer que está em dia.
+
+### 3.0 — 2026-12-19
+- Visual novo em todo o app, com a fonte Urbanist e o fundo Aurora.
+- Início em tela cheia: o que você estava vendo aparece grande no topo, com a capa ao fundo, o pôster ao lado e o botão "Continuar". Menos blocos e mais respiro; a busca virou um ícone.
+- Cards com o título e o progresso sobre a capa; canais sem capa ganharam um degradê com brilho.
+- Tablet deitado: barra lateral mais leve, com a marca do Lectern no topo e o item ativo numa pílula de luz.
+- Conta reorganizada em grupos de ajustes, com botões pequenos ao lado de cada item; "Excluir conta" virou um link discreto.
+- Bibliotecas: o tipo do canal virou uma pílula e "Ocultar" um ícone de olho.
+- Abertura: o anel do ícone fecha inteiro, o brilho não vaza mais na borda e não pisca mais uma tela branca ao abrir.
+- Botão "Continuar episódio" não fica mais sob a sombra do pôster.
+- Cores revisadas para ter contraste suficiente nos temas claro e escuro.
+
+### 2.9 — 2026-12-19
+- Atualização dentro do app: em Conta, "Verificar atualização"; quando há versão nova, o cartão baixa o APK com barra de progresso e abre o instalador do Android (o Android pede a confirmação e só aceita a mesma assinatura). O arquivo é conferido (SHA-256, pacote e versão) antes de instalar.
+- Botões da Conta menos chamativos: salvar telefone, esquecer telefone e trocar senha ficaram discretos; sair e excluir conta continuam em vermelho.
+- Quem está na 2.8 ou anterior precisa instalar a 2.9 uma vez pelo link da release; as próximas atualizações já vêm pelo app.
+
+### 2.8 — 2026-12-19
+- Vídeos em estilo streaming: destaque grande com "Continuar", fileiras que deslizam (continuar assistindo, por tipo, favoritos, concluídos) e página da série/curso com pôster, abas de temporada e episódios numerados.
+- Leitura como biblioteca: "Lendo agora" no topo e uma prateleira por canal. Na estante do canal as capas ficam em pé sobre prateleiras e as edições da mesma série se juntam numa pilha (modo Séries ou Edições).
+- Capas dos quadrinhos: a primeira página vira capa, só no Wi-Fi, só do que aparece na tela (opção em Conta para ligar, desligar e limpar). CBZ abre lendo só as páginas necessárias, sem baixar o arquivo todo.
+- Abertura animada e novo visual em todo o app (fundo com brilho, abas em vidro, entrada suave das telas), nos temas claro e escuro; tema claro com letras legíveis.
+- Bibliotecas redesenhada: resumo, filtros por tipo com contagem e grade de canais com capa.
+- Séries e animes dizem "episódio" (vídeos dizem "vídeo") onde antes diziam "aula".
+- Buscas: o teclado não fecha mais a cada letra digitada (Início, Vídeos, Leitura, Bibliotecas e aulas do canal).
+- A lista de quadrinhos reconecta ao Telegram quando trava, em vez de ficar carregando para sempre.
+- Filtros de filmes não fecham sozinhos, o gênero não repete as abas e há filtro de classificação indicativa.
+- Conta: o telefone do Telegram fica salvo na conta (vem preenchido em outro aparelho), "Esqueci minha senha", trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que sincroniza e erro da última sincronização.
 
 ### 2.7 — 2026-12-09
 - Tema claro, escuro ou seguindo o sistema (Conta > Geral).
