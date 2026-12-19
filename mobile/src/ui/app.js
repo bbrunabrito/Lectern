@@ -656,11 +656,12 @@ function renderCourses() {
       <section class="sv-hero" style="background:${coverBg(hero)}">
         <img class="sv-hero-bg" src="${avatarUrl(hero.id, true)}" alt="" data-cover="1">
         <div class="sv-hero-shade"></div>
+        <div class="sv-hero-art" aria-hidden="true">${coverInner(hero)}</div>
         <div class="sv-hero-top">${chips}<button class="sv-round" id="sv-search" aria-label="${t('m.courses.search')}">${icons.search()}</button></div>
         <div class="sv-hero-body">
           <div class="sv-eyebrow">${t('m.kind.' + kindOf(hero))}${hc.total ? ' · ' + t(countKey(hero), { n: hc.total }) : ''}</div>
           <h1 class="sv-hero-title">${esc(hero.title)}</h1>
-          <div class="sv-hero-meta">${hp > 0 ? t(heroSubKey(hero), { done: hc.done, total: hc.total, pct: hp }) : t('m.sv.notStarted')}</div>
+          <div class="sv-hero-meta"><span class="sv-pill">${t('m.kind.' + kindOf(hero))}</span>${hc.total ? `<span>${t(countKey(hero), { n: hc.total })}</span>` : ''}<span>${hp > 0 ? t(heroSubKey(hero), { done: hc.done, total: hc.total, pct: hp }) : t('m.sv.notStarted')}</span></div>
           <div class="sv-hero-btns">
             <button class="sv-btn primary" data-open-course="${esc(hero.id)}">${icons.play(18)} ${hp > 0 ? t('m.course.continue') : t('m.sv.play')}</button>
             ${favBtn('c:' + hero.id)}
@@ -1071,8 +1072,20 @@ function renderCourseDetail() {
         ${favBtn('c:' + c.id)}
       </div>
       <div class="m-page">
-        <h1 class="m-detail-title">${esc(c.title)}</h1>
-        <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct }) + (totalSec ? ' · ' + fmtLong(totalSec) : '')}`}</p>
+        <div class="sd-head">
+          <div class="sd-poster">${coverInner(c)}</div>
+          <div class="sd-info">
+            <div class="sv-eyebrow">${t('m.kind.' + kindOf(c))}</div>
+            <h1 class="m-detail-title">${esc(c.title)}</h1>
+            <p class="m-detail-meta">${`${t(countKey(c), { n: state.lessons.length })}${state.loadingLessons ? ' · ' + t('m.course.syncing') : ''}${isFilm ? '' : ' · ' + t('m.course.watched', { pct }) + (totalSec ? ' · ' + fmtLong(totalSec) : '')}`}</p>
+          </div>
+        </div>
+        ${resumeLesson && !isFilm ? `
+          <button class="m-btn" id="btn-resume-course" data-play-lesson="${resumeLesson.id}">
+            ${icons.play(18)} ${ctaLabel}
+          </button>
+        ` : ''}
+
         <div class="m-searchrow">
           <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
           <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
@@ -1085,14 +1098,8 @@ function renderCourseDetail() {
           ${state.hasTmdb ? `<select class="m-input" data-lf="genre"><option value="">${t('m.filter.genre')}</option>${tmdbGenres().map((g) => `<option ${f.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
           <select class="m-input" data-lf="year"><option value="">${t('m.filter.anyYear')}</option>${years.map((y) => `<option ${f.year === String(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>
         </div>` : ''}
-        ${resumeLesson && !isFilm ? `
-          <button class="m-btn" id="btn-resume-course" data-play-lesson="${resumeLesson.id}">
-            ${icons.play(18)} ${ctaLabel}
-          </button>
-        ` : ''}
-
         ${sections.length ? `
-          <div class="m-chips">
+          <div class="m-chips sd-tabs">
             ${sections.map((s) => `
               <button class="m-chip ${state.activeSection === s ? 'active' : ''}" data-section="${esc(s)}">${esc(s)}${isFilm ? '' : ' · ' + secStat(s)}</button>
             `).join('')}
@@ -1102,11 +1109,14 @@ function renderCourseDetail() {
         <div style="margin-top:12px">
           ${visible.map((l) => {
             const p = progMap[l.id];
+            const epN = state.lessons.indexOf(l) + 1;
+            const cur = !isFilm && resumeLesson && l === resumeLesson && startedAny && !(p && p.done);
             const ti = isFilm && state.hasTmdb ? tmdbInfo(l, lessonInfo(l).year) : null;
             const lp = p && p.dur ? Math.min(100, Math.round((p.pos / p.dur) * 100)) : 0;
             return `
-              <div class="m-lesson" data-play-lesson="${l.id}">
+              <div class="m-lesson${cur ? ' current' : ''}${p?.done ? ' seen' : ''}" data-play-lesson="${l.id}">
                 <div class="m-lesson-thumb">
+                  ${isFilm ? '' : `<span class="sd-n">${epN}</span>`}
                   ${ti && ti.p ? `<img class="m-poster" loading="lazy" src="https://image.tmdb.org/t/p/w154${ti.p}" alt="">` : icons.play(22)}
                   <div class="m-prog-bar"><div class="m-prog-fill" style="width:${p?.done ? 100 : lp}%"></div></div>
                 </div>

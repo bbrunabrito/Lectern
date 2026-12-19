@@ -1031,3 +1031,41 @@ body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-even
   body::before, .m-hero::before, .m-play-circle::after, .m-mark.draw .mk-pg, .m-mark.draw .mk-play, .m-app.enter * { animation: none !important; }
   .m-mark .mk-pg { stroke-dashoffset: 0 !important; }
 }
+
+/* ---------- Vídeos: destaque como no desenho (fundo desfocado + pôster nítido) ---------- */
+.sv-hero-bg { filter: blur(22px) saturate(1.25); transform: scale(1.25); }
+.sv-hero-bg.ok { opacity: .55; }
+.sv-hero-art { position: absolute; right: clamp(16px, 6vw, 56px); top: 96px; width: clamp(150px, 26vw, 230px); aspect-ratio: 2 / 3; border-radius: 16px; overflow: hidden; background: var(--elevated); box-shadow: 0 24px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.1); transform: rotate(2.5deg); }
+.sv-hero-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sv-hero-art .m-cover-fallback { position: absolute; inset: 0; }
+.sv-hero { min-height: 500px; }
+.sv-hero-body { max-width: min(60%, 520px); }
+.sv-hero-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.sv-pill { padding: 2px 9px; border-radius: 6px; background: rgba(255,255,255,.14); color: #F2F3F7; font-weight: 700; font-size: 13px; }
+
+/* ---------- Página do canal/série ---------- */
+.m-detail-hero { height: 260px; }
+.m-detail-hero img { filter: blur(20px) saturate(1.2); transform: scale(1.2); opacity: .55; }
+.sd-head { display: flex; gap: 18px; align-items: flex-end; margin: -108px 0 18px; position: relative; z-index: 3; }
+.sd-poster { flex: none; position: relative; width: clamp(120px, 22vw, 168px); aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden; background: var(--elevated); box-shadow: 0 20px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.1); }
+.sd-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sd-poster .m-cover-fallback { position: absolute; inset: 0; font-size: 36px; }
+.sd-info { min-width: 0; padding-bottom: 4px; }
+.sd-info .sv-eyebrow { color: var(--accent); }
+.sd-info .m-detail-title { margin: 4px 0 6px; font-size: clamp(24px, 5vw, 38px); line-height: 1.08; }
+.sd-info .m-detail-meta { margin: 0; }
+#btn-resume-course { background: #F2F3F7; color: #0B0C10; border-radius: 12px; }
+:root[data-theme="light"] #btn-resume-course { background: var(--accent); color: #fff; }
+.sd-tabs { gap: 22px; padding: 6px 0 0; border-bottom: 1px solid var(--border); }
+.sd-tabs .m-chip { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 12px 0; min-height: 48px; color: var(--text-2); font-weight: 600; font-size: 15px; box-shadow: none; }
+.sd-tabs .m-chip.active { background: none; color: var(--text); border-bottom-color: var(--accent); box-shadow: none; }
+.m-lesson { padding: 10px; margin: 4px 0; border: 0; border-radius: 14px; gap: 16px; }
+.m-lesson-thumb { width: 160px; height: 90px; border-radius: 10px; }
+.m-lesson-title { font-size: 16px; font-weight: 700; }
+.sd-n { position: absolute; left: 8px; top: 6px; z-index: 1; font-size: 22px; font-weight: 800; color: rgba(255,255,255,.88); text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+.m-lesson.current { background: rgba(124,140,255,.13); box-shadow: inset 0 0 0 1px rgba(124,140,255,.3); }
+.m-lesson.seen { opacity: .78; }
+@media (max-width: 520px) { .m-lesson-thumb { width: 128px; height: 72px; } .sv-hero-art { width: 120px; top: 84px; } }
+
+.m-detail-hero .m-cover-fallback span { display: none; }
+#btn-resume-course { margin: 0 0 14px; min-height: 54px; }
