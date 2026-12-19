@@ -5,6 +5,7 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Não lançado
 - O telefone do login do Telegram também fica salvo na conta Lectern (celular e desktop): ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
+- Tela de conta (celular e desktop): campo do telefone, trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que é sincronizado, erro da última sincronização, validação do telefone (formato internacional); no celular, "Esqueci minha senha" e confirmação de senha ao criar conta; no desktop, status do Telegram.
 
 ## Desktop (Windows)
 

@@ -110,6 +110,10 @@ async function loadData() {
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
   state.sync = st.sync || {};
+  if (state.sync.email) {
+    api.syncSummary().then((s) => { state.accSummary = s; }).catch(() => {});
+    api.syncRefreshVerified().then((v) => { if (v !== !!state.sync.verified) { state.sync.verified = v; if (state.tab === 'account') render(); } }).catch(() => {});
+  }
   state.library = st.library || {};
   api.me().then((m) => { state.me = m; if (state.tab === 'account' || (state.tab === 'home' && !state.activeCourse && !state.playerLesson && !state.homeQuery && !document.body.classList.contains('cr-open'))) render(); }).catch(() => {});
   state.progress = prog.progress || {};
@@ -226,6 +230,11 @@ async function hydratePhone() {
   const cc = document.getElementById('l-cc');
   const own = (cc && cc.value) || '+55';
   if (p.startsWith(own)) { el.value = p.slice(own.length); } else { el.value = p; } // número com outro código fica inteiro (+...)
+}
+
+function accSummaryText() {
+  const s = state.accSummary || {};
+  return [t('m.account.sumProgress'), s.tmdb && 'TMDB', s.telegramKeys && 'API ID/Hash', s.phone && t('m.account.sumPhone')].filter(Boolean).join(', ');
 }
 
 function renderLogin() {
@@ -851,24 +860,36 @@ function renderAccount() {
               <div class="m-muted">${state.sync.lastSync ? t('m.account.lastSync', { time: agoText(state.sync.lastSync) }) : ''}</div>
             </div>
           </div>
-          <div id="sync-msg" class="m-muted" style="margin:0 0 10px"></div>
+          <div id="sync-msg" class="m-muted" style="margin:0 0 10px">${state.sync.error ? `<span class="m-err">${esc(t('m.account.syncErr', { msg: state.sync.error }))}</span>` : ''}</div>
+          <div class="m-muted" style="margin:0 0 10px">${t('m.account.summary')} ${esc(accSummaryText())}</div>
+          <div class="m-muted" style="margin:0 0 10px">${state.sync.verified ? t('m.account.verified') : `${t('m.account.unverified')} <button id="btn-verify" class="m-btn secondary" style="margin-left:6px">${t('m.account.verifySend')}</button>`}</div>
           <div class="m-btn-row">
             <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
             <button id="btn-sync-out" class="m-btn danger">${t('m.account.signOut')}</button>
           </div>
+          <label class="m-muted" for="acc-phone" style="display:block;margin-top:14px">${t('m.account.phoneLabel')}</label>
+          <input id="acc-phone" class="m-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+5511999999999">
+          <div class="m-muted" style="margin:6px 0 8px">${t('m.account.phoneHelp')}</div>
+          <button id="btn-save-phone" class="m-btn">${t('m.account.phoneSave')}</button>
           <button id="btn-forget-phone" class="m-btn" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
+          <label class="m-muted" for="acc-newpass" style="display:block;margin-top:14px">${t('m.account.changePass')}</label>
+          <input id="acc-newpass" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.newPass')}">
+          <button id="btn-change-pass" class="m-btn" style="margin-top:8px">${t('m.account.changePassBtn')}</button>
+          <button id="btn-delete-account" class="m-btn danger" style="margin-top:18px">${t('m.account.deleteAccount')}</button>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
           <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
           <div class="m-stack">
             <input id="s-email" class="m-input" type="email" autocomplete="username" placeholder="${t('m.account.email')}">
             <input id="s-pass" class="m-input" type="password" autocomplete="current-password" placeholder="${t('m.account.password')}">
+            ${state.accUp ? `<input id="s-pass2" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.password2')}">` : ''}
           </div>
           <div class="m-err" id="s-err"></div>
           <div class="m-btn-row">
             <button id="btn-sync-in" class="m-btn">${t('m.account.signIn')}</button>
             <button id="btn-sync-create" class="m-btn secondary">${t('m.account.create')}</button>
           </div>
+          <button id="btn-sync-forgot" class="m-btn secondary" style="margin-top:10px">${t('m.account.forgot')}</button>
           <p class="m-muted" style="margin:12px 0 0;font-size:12px">${t('m.account.syncNote')}</p>
         `}
       </div>
@@ -1592,10 +1613,20 @@ function bindMainEvents() {
     await loadData();
     render();
   });
+  const accPhone = document.getElementById('acc-phone');
+  if (accPhone) api.getPhone().then((p) => { if (p && !accPhone.value) accPhone.value = p; }).catch(() => {});
+  document.getElementById('btn-save-phone')?.addEventListener('click', async () => {
+    const v = accPhone.value.trim().replace(/[\s()-]/g, '');
+    if (v && !/^\+\d{8,15}$/.test(v)) { document.getElementById('sync-msg').textContent = t('m.account.phoneBad'); return; }
+    await api.setPhone(v).catch(() => {});
+    if (v) localStorage.removeItem('lectern-phone'); // o login relê da conta
+    document.getElementById('sync-msg').textContent = t('m.account.phoneSaved');
+  });
   document.getElementById('btn-forget-phone')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.forgetPhone'))) return;
     await api.forgetPhone().catch(() => {});
     localStorage.removeItem('lectern-phone');
+    if (accPhone) accPhone.value = '';
   });
   document.getElementById('btn-sync-out')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.logoutSync'))) return;
@@ -1606,6 +1637,8 @@ function bindMainEvents() {
   });
   const accountAuthHere = async (create) => {
     const err = document.getElementById('s-err');
+    if (create && !state.accUp) { state.accUp = true; render(); return; } // 1º toque mostra "repetir senha"
+    if (create && document.getElementById('s-pass2').value !== document.getElementById('s-pass').value) { err.textContent = t('m.account.mismatch'); return; }
     const btns = ['btn-sync-in', 'btn-sync-create'].map((id) => document.getElementById(id));
     const email = document.getElementById('s-email').value.trim();
     const pass = document.getElementById('s-pass').value;
@@ -1626,6 +1659,28 @@ function bindMainEvents() {
     }
     state.syncExpired = false; await loadData(); render();
   };
+  document.getElementById('btn-sync-forgot')?.addEventListener('click', async () => {
+    const err = document.getElementById('s-err');
+    const email = document.getElementById('s-email').value.trim();
+    if (!EMAIL_RE.test(email)) { err.textContent = t('m.login.accEmailBad'); return; }
+    try { await api.syncResetPassword(email); err.textContent = t('m.account.forgotSent', { email }); } catch (e) { err.textContent = e.message; }
+  });
+  document.getElementById('btn-verify')?.addEventListener('click', async () => {
+    const msg = document.getElementById('sync-msg');
+    try { await api.syncSendVerification(); msg.textContent = t('m.account.verifySent'); } catch (e) { msg.textContent = e.message; }
+  });
+  document.getElementById('btn-change-pass')?.addEventListener('click', async () => {
+    const msg = document.getElementById('sync-msg'), v = document.getElementById('acc-newpass').value;
+    if (v.length < 6) { msg.textContent = t('m.login.accWeak'); return; }
+    try { await api.syncChangePassword(v); document.getElementById('acc-newpass').value = ''; msg.textContent = t('m.account.passChanged'); }
+    catch (e) { msg.textContent = /CREDENTIAL_TOO_OLD|TOKEN_EXPIRED/.test(e.message) ? t('m.account.reloginNeeded') : e.message; }
+  });
+  document.getElementById('btn-delete-account')?.addEventListener('click', async () => {
+    if (!confirm(t('m.confirm.deleteAccount'))) return;
+    const msg = document.getElementById('sync-msg');
+    try { await api.syncDeleteAccount(); localStorage.removeItem('lectern-phone'); state.sync = {}; render(); }
+    catch (e) { msg.textContent = /CREDENTIAL_TOO_OLD|TOKEN_EXPIRED/.test(e.message) ? t('m.account.reloginNeeded') : e.message; }
+  });
   document.getElementById('btn-sync-in')?.addEventListener('click', () => accountAuthHere(false));
   document.getElementById('btn-sync-create')?.addEventListener('click', () => accountAuthHere(true));
   document.getElementById('btn-tmdb-save')?.addEventListener('click', async () => {
