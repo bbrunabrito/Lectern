@@ -1401,6 +1401,36 @@ function renderPlayer() {
   };
 }
 
+// Troca o conteúdo de `container` sem destruir o campo de texto que está em foco: no Android, focar de novo um
+// <input> recriado não reabre o teclado, e ele fechava a cada letra digitada nas buscas. Os irmãos do campo
+// (resultados, filtros, abas) são trocados; a cadeia de elementos que leva ao campo é mantida viva.
+function swapKeepingFocus(container, html) {
+  const act = document.activeElement;
+  if (!(act && act.tagName === 'INPUT' && act.id && container.contains(act))) { container.innerHTML = html; return; }
+  const tmp = container.cloneNode(false);
+  tmp.innerHTML = html;
+  const path = [];
+  for (let n = act; n !== container; n = n.parentNode) path.unshift(Array.prototype.indexOf.call(n.parentNode.childNodes, n));
+  let probe = tmp;
+  for (const i of path) probe = probe && probe.childNodes[i];
+  if (!probe || probe.id !== act.id) { container.innerHTML = html; return; }
+  let live = container, fresh = tmp;
+  for (let d = 0; d < path.length; d++) {
+    const i = path[d];
+    const keep = live.childNodes[i];
+    const freshKeep = fresh.childNodes[i];
+    // troca só os irmãos: remover e reinserir a cadeia que leva ao campo tiraria o foco (e fecharia o teclado)
+    const freshKids = Array.from(fresh.childNodes);
+    Array.from(live.childNodes).forEach((n) => { if (n !== keep) n.remove(); });
+    freshKids.forEach((c, k) => { if (k < i) live.insertBefore(c, keep); else if (k > i) live.appendChild(c); });
+    if (d < path.length - 1) { // atributos do elemento mantido (classe, estilo) acompanham o novo
+      for (const a of [...keep.attributes]) if (!freshKeep.hasAttribute(a.name)) keep.removeAttribute(a.name);
+      for (const a of [...freshKeep.attributes]) keep.setAttribute(a.name, a.value);
+    }
+    live = keep; fresh = freshKeep;
+  }
+}
+
 function render() {
   if (state.playerLesson) return renderPlayer();
   if (state.activeCourse) {
@@ -1411,7 +1441,7 @@ function render() {
       // mesma tela: troca só o conteúdo, sem recriar a capa (evita piscar)
       const tmp = document.createElement('div');
       tmp.innerHTML = html;
-      pg.innerHTML = tmp.querySelector('.m-page').innerHTML;
+      swapKeepingFocus(pg, tmp.querySelector('.m-page').innerHTML);
     } else root.innerHTML = html;
     bindCourseDetail();
     return;
@@ -1426,7 +1456,8 @@ function render() {
 
   const entering = state._lastTab !== state.tab; // só ao trocar de aba (não a cada letra digitada)
   state._lastTab = state.tab;
-  root.innerHTML = `<div class="m-app${entering ? ' enter' : ''}">${body}${renderTabs()}</div>`;
+  const shell = `<div class="m-app${entering ? ' enter' : ''}">${body}${renderTabs()}</div>`;
+  if (entering) root.innerHTML = shell; else swapKeepingFocus(root, shell);
   if (entering) window.scrollTo(0, 0); // trocar de aba começa pelo topo
   bindMainEvents();
   if (state.tab === 'home') state._markShown = true;
@@ -1488,7 +1519,7 @@ function bindMainEvents() {
     };
   });
 
-  document.getElementById('c-search')?.addEventListener('input', (e) => { state.coursesQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('c-search'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} } });
+  { const el = document.getElementById('c-search'); if (el) el.oninput = (e) => { state.coursesQuery = e.target.value; render(); }; }
   document.getElementById('sv-search')?.addEventListener('click', () => { state.cSearchOpen = true; render(); document.getElementById('c-search')?.focus(); });
   document.querySelectorAll('[data-c-filter]').forEach((el) => {
     el.onclick = () => { state.coursesFilter = el.dataset.cFilter; render(); };
@@ -1508,9 +1539,9 @@ function bindMainEvents() {
     };
   });
 
-  document.getElementById('r-search')?.addEventListener('input', (e) => { state.readingQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('r-search'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
+  { const el = document.getElementById('r-search'); if (el) el.oninput = (e) => { state.readingQuery = e.target.value; render(); }; }
   document.getElementById('btn-go-libs')?.addEventListener('click', () => { state.tab = 'libraries'; render(); });
-  document.getElementById('lib-search')?.addEventListener('input', (e) => { state.libQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('lib-search'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} } });
+  { const el = document.getElementById('lib-search'); if (el) el.oninput = (e) => { state.libQuery = e.target.value; render(); }; }
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
     el.onclick = () => { if (el.dataset.seeKind === 'comic') { state.tab = 'reading'; } else { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; } render(); };
   });
@@ -1553,13 +1584,7 @@ function bindMainEvents() {
   document.querySelectorAll('[data-theme-opt]').forEach((el) => {
     el.onclick = () => { localStorage.setItem('lectern-theme', el.dataset.themeOpt); applyTheme(); render(); };
   });
-  document.getElementById('h-search')?.addEventListener('input', (e) => {
-    state.homeQuery = e.target.value;
-    const pos = e.target.selectionStart;
-    render();
-    const el = document.getElementById('h-search');
-    if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* sem suporte */ } }
-  });
+  { const el = document.getElementById('h-search'); if (el) el.oninput = (e) => { state.homeQuery = e.target.value; render(); }; }
 
   document.querySelectorAll('[data-lang]').forEach((el) => {
     el.onclick = async () => {
@@ -1675,9 +1700,7 @@ function bindCourseDetail() {
   document.getElementById('l-favs')?.addEventListener('click', () => { state.lessonFav = !state.lessonFav; state.lessonsShown = 200; render(); });
   const ls = document.getElementById('l-search');
   if (ls) {
-    if (state._lsFocus) { ls.focus(); try { ls.setSelectionRange(ls.value.length, ls.value.length); } catch {} }
-    ls.oninput = () => { state.lessonsQuery = ls.value; state.lessonsShown = 200; state._lsFocus = true; render(); };
-    ls.onblur = () => { state._lsFocus = false; };
+    ls.oninput = () => { state.lessonsQuery = ls.value; state.lessonsShown = 200; render(); };
   }
   document.getElementById('l-more')?.addEventListener('click', () => { state.lessonsShown = (state.lessonsShown || 200) + 300; const y = window.scrollY; render(); window.scrollTo(0, y); });
   document.querySelectorAll('[data-lstatus]').forEach((el) => {
