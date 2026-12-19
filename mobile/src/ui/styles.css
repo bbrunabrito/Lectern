@@ -1069,3 +1069,24 @@ body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-even
 
 .m-detail-hero .m-cover-fallback span { display: none; }
 #btn-resume-course { margin: 0 0 14px; min-height: 54px; }
+
+/* ---------- Tema claro: contraste das áreas escuras e do dourado da Leitura ---------- */
+/* o destaque de Vídeos é uma área escura própria: o fim do degradê não pode virar o fundo claro da página */
+:root[data-theme="light"] .sv-hero { border-radius: 0 0 28px 28px; box-shadow: 0 14px 34px rgba(20, 24, 60, .22); }
+:root[data-theme="light"] .sv-hero-shade { background: linear-gradient(180deg, rgba(11,12,16,.55) 0%, rgba(11,12,16,.12) 30%, rgba(11,12,16,.5) 62%, rgba(11,12,16,.92) 100%); }
+:root[data-theme="light"] .sv-rows { padding-top: 22px; }
+/* miniaturas de episódio ficam escuras: o número e o play são claros */
+:root[data-theme="light"] .m-lesson-thumb { background: #1C1F29; color: #C5C9D8; }
+:root[data-theme="light"] .m-lesson.current { background: rgba(75, 91, 230, .1); box-shadow: inset 0 0 0 1px rgba(75, 91, 230, .35); }
+/* dourado da estante mais escuro sobre fundo claro (contraste de texto) */
+:root[data-theme="light"] .lb-page, :root[data-theme="light"] .cr-root { --shelf-accent: #8A4F14; }
+:root[data-theme="light"] .lb-open { color: #8A4F14; font-weight: 700; }
+:root[data-theme="light"] .lb-sub, :root[data-theme="light"] .cr-bm { color: #4A5066; }
+:root[data-theme="light"] .cr-tag { background: #8A4F14; color: #fff; }
+:root[data-theme="light"] .cr-count-tag { background: rgba(14,13,12,.85); color: #fff; }
+:root[data-theme="light"] .sd-info .sv-eyebrow, :root[data-theme="light"] .sv-eyebrow { color: #3B49C9; }
+:root[data-theme="light"] .sv-hero .sv-eyebrow { color: #C5CBFF; }
+:root[data-theme="light"] .m-link { color: #3B49C9; }
+/* botões do cabeçalho do leitor/estante: no tema claro a seta tem que aparecer */
+:root[data-theme="light"] .cr-list-wrap .cr-btn, :root[data-theme="light"] .cr-series-head .cr-btn { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+:root[data-theme="light"] .cr-title, :root[data-theme="light"] .cr-count { color: var(--text); }
