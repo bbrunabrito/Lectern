@@ -1103,3 +1103,11 @@ body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-even
 .m-chan-meta { font-size: 13px; color: var(--text-soft); margin-top: 2px; }
 .m-chan { transition: border-color .2s ease, transform .2s ease; }
 .m-chan:hover { border-color: rgba(124,140,255,.4); }
+
+/* ---------- Atualização dentro do app ---------- */
+.m-update { display: block; }
+.m-upd-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.m-upd-main small { color: var(--text-soft); font-size: 13px; line-height: 1.45; }
+.m-upd-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.m-upd-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
+.m-upd-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #7C8CFF, #C5CBFF); transition: width .2s ease; }

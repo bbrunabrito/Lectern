@@ -1,7 +1,9 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 // Aviso de atualização: o APK é distribuído fora da loja, então o app consulta um version.json
 // publicado na hospedagem do projeto e avisa quando há uma versão mais nova.
 const BASE = 'https://lectern-sync-wa.web.app';
 const DOWNLOAD = 'https://github.com/wanderalvess/Lectern-fork/releases/latest';
+const APK = 'https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk';
 const EVERY = 6 * 3600 * 1000;
 
 export const currentVersion = () => ({ code: typeof __APP_VERSION_CODE__ === 'number' ? __APP_VERSION_CODE__ : 0, name: typeof __APP_VERSION_NAME__ === 'string' ? __APP_VERSION_NAME__ : '' });
@@ -17,7 +19,7 @@ export async function checkUpdate(force = false) {
     clearTimeout(to);
     if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
-    const upd = Number(j.versionCode) > currentVersion().code ? { code: Number(j.versionCode), name: String(j.versionName || ''), url: String(j.url || DOWNLOAD), notes: String(j.notes || '') } : null;
+    const upd = Number(j.versionCode) > currentVersion().code ? { code: Number(j.versionCode), name: String(j.versionName || ''), url: String(j.url || DOWNLOAD), apk: String(j.apk || APK), sha256: String(j.sha256 || ''), notes: String(j.notes || '') } : null;
     localStorage.setItem('lectern-upd-at', String(Date.now()));
     localStorage.setItem('lectern-upd', JSON.stringify(upd));
     return upd;
@@ -25,3 +27,39 @@ export async function checkUpdate(force = false) {
     return JSON.parse(localStorage.getItem('lectern-upd') || 'null');
   }
 }
+
+// ---------- instalar dentro do app (só no Android; fora dele abre o link da release) ----------
+const native = Capacitor.getPlatform() === 'android';
+const Updater = native ? registerPlugin('Updater') : null;
+export const canUpdateInApp = () => native;
+
+// Baixa o APK e abre o instalador. `onState` recebe { phase: 'downloading'|'need-permission'|'installing'|'error', pct?, message? }.
+export async function installUpdate(upd, onState) {
+  if (!native) { window.open(upd.url, '_blank', 'noopener'); return; }
+  const emit = (st) => { try { onState && onState(st); } catch {} };
+  try {
+    emit({ phase: 'downloading', pct: 0 });
+    const sub = await Updater.addListener('progress', (e) => emit({ phase: 'downloading', pct: e.total > 0 ? Math.min(100, Math.floor((e.received / e.total) * 100)) : 0 }));
+    try { await Updater.download({ url: upd.apk, sha256: upd.sha256 || '' }); } finally { try { await sub.remove(); } catch {} }
+    const { can } = await Updater.canInstall();
+    if (!can) { emit({ phase: 'need-permission' }); return; }
+    emit({ phase: 'installing' });
+    await Updater.install();
+  } catch (e) {
+    emit({ phase: 'error', message: String((e && e.message) || e) });
+  }
+}
+
+// Depois de o usuário liberar "instalar apps deste app", continua direto para o instalador (o APK já está baixado).
+export async function continueInstall(onState) {
+  try {
+    const { can } = await Updater.canInstall();
+    if (!can) { await Updater.openSettings(); onState && onState({ phase: 'need-permission' }); return; }
+    onState && onState({ phase: 'installing' });
+    await Updater.install();
+  } catch (e) {
+    onState && onState({ phase: 'error', message: String((e && e.message) || e) });
+  }
+}
+
+export async function openInstallSettings() { try { await Updater.openSettings(); } catch {} }

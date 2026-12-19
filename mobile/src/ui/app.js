@@ -2,7 +2,7 @@ import { mt } from './i18n-mobile.js';
 import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
-import { checkUpdate, currentVersion } from './update.js';
+import { checkUpdate, currentVersion, canUpdateInApp, installUpdate, continueInstall, openInstallSettings } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
 import { getCoverMode, setCoverMode, coverCount, coverClear, peekCover } from './comic-cover.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
@@ -545,7 +545,7 @@ function renderHome() {
     <div class="m-page">${top}
       ${kinds.length > 1 ? `<div class="m-chips">${kinds.map((k) => `<button class="m-chip" data-see-kind="${k}">${t('m.kind.' + k)}</button>`).join('')}</div>` : ''}
 
-      ${state.update ? `<div class="m-update"><div><b>${t('m.update.title', { v: esc(state.update.name) })}</b>${state.update.notes ? `<small>${esc(state.update.notes)}</small>` : ''}</div><a class="m-btn" href="${esc(state.update.url)}" target="_blank" rel="noopener">${t('m.update.btn')}</a></div>` : ''}
+      ${updateCardHtml()}
 
       ${lastCourse ? `
         <div class="m-sec-label">${t('m.home.continue')}</div>
@@ -952,7 +952,11 @@ function renderAccount() {
         <button id="btn-covers-clear" class="m-btn secondary">${t('m.covers.clear')}</button>
       </div>
 
-      <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile ${esc(currentVersion().name)}</p>
+      <div class="m-sec-label">${t('m.update.btn')}</div>
+      <div class="m-box">
+        <div class="m-muted" style="margin-bottom:10px">Lectern Mobile · ${t('m.update.ver', { v: esc(currentVersion().name) })}</div>
+        ${state.update ? updateCardHtml() : `<button id="btn-upd-check" class="m-btn secondary">${t('m.update.check')}</button><div class="m-muted" id="upd-msg" style="margin-top:8px">${esc(state.updMsg || '')}</div>`}
+      </div>
     </div>
   `;
 }
@@ -1472,6 +1476,48 @@ function swapKeepingFocus(container, html) {
   }
 }
 
+// ---- Atualização dentro do app: aviso, download com progresso e abertura do instalador ----
+function updateCardHtml() {
+  const u = state.update;
+  if (!u) return '';
+  const ui = state.updUi || { phase: 'idle' };
+  let body = '';
+  if (ui.phase === 'downloading') body = `<div class="m-upd-bar" role="progressbar" aria-valuenow="${ui.pct || 0}" aria-valuemin="0" aria-valuemax="100"><i style="width:${ui.pct || 0}%"></i></div><small>${t('m.update.downloading', { pct: ui.pct || 0 })}</small>`;
+  else if (ui.phase === 'need-permission') body = `<small>${t('m.update.permHint')}</small><div class="m-upd-actions"><button class="m-btn" data-upd="allow">${t('m.update.allow')}</button><button class="m-btn secondary" data-upd="install">${t('m.update.install')}</button></div>`;
+  else if (ui.phase === 'installing') body = `<small>${t('m.update.installing')}</small>`;
+  else if (ui.phase === 'error') body = `<small>${esc(t('m.update.err', { msg: ui.message || '' }))}</small><div class="m-upd-actions"><button class="m-btn" data-upd="start">${t('m.update.retry')}</button></div>`;
+  else body = `${u.notes ? `<small>${esc(u.notes)}</small>` : ''}<div class="m-upd-actions"><button class="m-btn" data-upd="start">${t('m.update.btn')}</button></div>`;
+  return `<div class="m-update" data-upd-card><div class="m-upd-main"><b>${t('m.update.title', { v: esc(u.name) })}</b>${body}</div></div>`;
+}
+function refreshUpdateCards() {
+  document.querySelectorAll('[data-upd-card]').forEach((el) => { const tmp = document.createElement('div'); tmp.innerHTML = updateCardHtml(); const n = tmp.firstElementChild; if (n) el.replaceWith(n); });
+  bindUpdateButtons();
+}
+function startUpdate() {
+  if (!state.update) return;
+  if (!canUpdateInApp()) { window.open(state.update.url, '_blank', 'noopener'); return; }
+  installUpdate(state.update, (st) => { state.updUi = st; refreshUpdateCards(); });
+}
+function bindUpdateButtons() {
+  document.querySelectorAll('[data-upd]').forEach((b) => {
+    b.onclick = () => {
+      const a = b.dataset.upd;
+      if (a === 'start') startUpdate();
+      else if (a === 'allow') openInstallSettings();
+      else if (a === 'install') continueInstall((st) => { state.updUi = st; refreshUpdateCards(); });
+    };
+  });
+}
+async function checkUpdateNow() {
+  state.updMsg = t('m.update.checking'); refreshUpdateMsg();
+  try {
+    const u = await checkUpdate(true);
+    if (u) { state.update = u; state.updUi = { phase: 'idle' }; state.updMsg = ''; if (state.tab === 'account') render(); else refreshUpdateMsg(); }
+    else { state.update = null; state.updMsg = t('m.update.upToDate', { v: currentVersion().name }); refreshUpdateMsg(); }
+  } catch { state.updMsg = t('m.update.checkErr'); refreshUpdateMsg(); }
+}
+function refreshUpdateMsg() { const el = document.getElementById('upd-msg'); if (el) el.textContent = state.updMsg || ''; }
+
 function render() {
   if (state.playerLesson) return renderPlayer();
   if (state.activeCourse) {
@@ -1753,6 +1799,8 @@ function bindMainEvents() {
     await coverClear();
     const info = document.getElementById('covers-info'); if (info) info.textContent = t('m.covers.count', { n: 0 });
   });
+  document.getElementById('btn-upd-check')?.addEventListener('click', checkUpdateNow);
+  bindUpdateButtons();
   document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.logoutTg'))) return;
     await api.logout();

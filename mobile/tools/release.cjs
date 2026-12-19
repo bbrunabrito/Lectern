@@ -3,6 +3,7 @@
 // Uso: node tools/release.cjs "o que mudou"   (opcional: --no-bump para só reempacotar)
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
@@ -23,6 +24,7 @@ run(process.platform === 'win32' ? './gradlew assembleRelease -q' : './gradlew a
 const out = path.resolve(root, '..', 'hosting');
 fs.mkdirSync(out, { recursive: true });
 fs.copyFileSync(path.join(root, 'android/app/build/outputs/apk/release/app-release.apk'), path.join(out, 'Lectern.apk')); // vai para o GitHub Releases (o Firebase Spark não aceita APK)
+const sha256 = crypto.createHash('sha256').update(fs.readFileSync(path.join(out, 'Lectern.apk'))).digest('hex'); // o app confere o arquivo baixado contra este hash
 const prev = (() => { try { return JSON.parse(fs.readFileSync(path.join(out, 'version.json'), 'utf8')); } catch { return {}; } })();
-fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ ...prev, versionCode: v.versionCode, versionName: v.versionName, url: 'https://github.com/wanderalvess/Lectern-fork/releases/latest', notes }, null, 2) + '\n');
+fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ ...prev, versionCode: v.versionCode, versionName: v.versionName, url: 'https://github.com/wanderalvess/Lectern-fork/releases/latest', apk: 'https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk', sha256, notes }, null, 2) + '\n');
 console.log(`\nVersão ${v.versionName} (${v.versionCode}) pronta em hosting/. Publique com: firebase deploy --only hosting`);
