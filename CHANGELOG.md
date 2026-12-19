@@ -22,6 +22,11 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Celular (Android)
 
+### 2.9 — 2026-12-19
+- Atualização dentro do app: em Conta, "Verificar atualização"; quando há versão nova, o cartão baixa o APK com barra de progresso e abre o instalador do Android (o Android pede a confirmação e só aceita a mesma assinatura). O arquivo é conferido (SHA-256, pacote e versão) antes de instalar.
+- Botões da Conta menos chamativos: salvar telefone, esquecer telefone e trocar senha ficaram discretos; sair e excluir conta continuam em vermelho.
+- Quem está na 2.8 ou anterior precisa instalar a 2.9 uma vez pelo link da release; as próximas atualizações já vêm pelo app.
+
 ### 2.8 — 2026-12-19
 - Vídeos em estilo streaming: destaque grande com "Continuar", fileiras que deslizam (continuar assistindo, por tipo, favoritos, concluídos) e página da série/curso com pôster, abas de temporada e episódios numerados.
 - Leitura como biblioteca: "Lendo agora" no topo e uma prateleira por canal. Na estante do canal as capas ficam em pé sobre prateleiras e as edições da mesma série se juntam numa pilha (modo Séries ou Edições).

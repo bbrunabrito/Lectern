@@ -1,11 +1,13 @@
 {
-  "versionCode": 10,
-  "versionName": "2.8",
+  "versionCode": 11,
+  "versionName": "2.9",
   "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Vídeos em estilo streaming, Leitura como biblioteca com quadrinhos agrupados por série, capas dos quadrinhos, CBZ que abre mais rápido, abertura animada, visual renovado (claro e escuro), Bibliotecas redesenhada e buscas que não fecham o teclado.",
+  "notes": "Atualização dentro do app: baixa e instala a nova versão sem sair do Lectern. Na 2.8 vieram vídeos em estilo streaming, leitura como biblioteca com quadrinhos agrupados por série, capas, abertura animada e visual renovado.",
   "desktop": {
     "version": "1.1.0",
     "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.1.0",
     "notes": "Tema claro e escuro, login e conta renovados, miniatura do vídeo e transmissão para a TV."
-  }
+  },
+  "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
+  "sha256": "16a20a54f35215331733816f0e861034da2021df1b7ada53441ce0b2f4c2fa77"
 }
