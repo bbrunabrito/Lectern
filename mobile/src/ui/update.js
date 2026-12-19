@@ -9,9 +9,13 @@ const EVERY = 6 * 3600 * 1000;
 export const currentVersion = () => ({ code: typeof __APP_VERSION_CODE__ === 'number' ? __APP_VERSION_CODE__ : 0, name: typeof __APP_VERSION_NAME__ === 'string' ? __APP_VERSION_NAME__ : '' });
 
 // Devolve {code, name, url, notes} se houver versão mais nova; senão null. `force` ignora o intervalo.
+// O aviso guardado só vale se ainda for mais novo que a versão instalada (depois de atualizar, some na hora).
+function cached() {
+  try { const u = JSON.parse(localStorage.getItem('lectern-upd') || 'null'); return u && Number(u.code) > currentVersion().code ? u : null; } catch { return null; }
+}
 export async function checkUpdate(force = false) {
   const last = Number(localStorage.getItem('lectern-upd-at') || 0);
-  if (!force && Date.now() - last < EVERY) return JSON.parse(localStorage.getItem('lectern-upd') || 'null');
+  if (!force && Date.now() - last < EVERY) return cached();
   try {
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 6000);
@@ -23,8 +27,9 @@ export async function checkUpdate(force = false) {
     localStorage.setItem('lectern-upd-at', String(Date.now()));
     localStorage.setItem('lectern-upd', JSON.stringify(upd));
     return upd;
-  } catch {
-    return JSON.parse(localStorage.getItem('lectern-upd') || 'null');
+  } catch (e) {
+    if (force) throw e; // o botão "Verificar atualização" mostra o erro em vez de dizer que está em dia
+    return cached();
   }
 }
 
