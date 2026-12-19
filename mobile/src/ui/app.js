@@ -45,6 +45,7 @@ const state = {
   lessonFav: false,
   coursesQuery: '',
   libQuery: '',
+  libKind: 'all',
   readingQuery: '',
   activeCourse: null,
   activeSection: null,
@@ -432,6 +433,9 @@ function initialsOf(title) {
 function coverInner(c) {
   return `<div class="m-cover-fallback" style="background:${coverBg(c)}"><span>${esc(initialsOf(c.title))}</span></div><img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">`;
 }
+// Palavra certa por tipo de canal: série/anime = episódio, vídeo = vídeo, o resto = aula.
+const unitSuffix = (c) => (c && (c.kind === 'series' || c.kind === 'anime') ? '.ep' : c && c.kind === 'video' ? '.vid' : '');
+const tk = (c, key, vars) => { const k = key + unitSuffix(c); const r = t(k, vars); return r === k ? t(key, vars) : r; };
 function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : c.kind === 'video' ? 'm.card.videos' : 'm.card.lessons'; }
 // Texto do destaque da Início conforme o tipo do canal (filmes, episódios, vídeos ou aulas).
 function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : c.kind === 'video' ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
@@ -785,30 +789,40 @@ function hydrateReadingCovers() {
 
 function renderLibraries() {
   const q = state.libQuery.toLowerCase();
-  const list = state.courses
-    .filter((c) => !q || c.title.toLowerCase().includes(q))
+  const all = state.courses.slice();
+  const f = state.libKind || 'all';
+  const matchKind = (c) => f === 'all' ? true : f === 'hidden' ? !!c.hidden : (!c.hidden && selKind(c) === f);
+  const list = all
+    .filter((c) => (!q || c.title.toLowerCase().includes(q)) && matchKind(c))
     .sort((x, y) => (isShown(y) - isShown(x)) || x.title.localeCompare(y.title));
+  const hiddenN = all.filter((c) => c.hidden).length;
+  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.libraries')}</h1>
       <p class="m-muted">${t('m.lib.help')}</p>
+      <div class="lib-sum">${t('m.lib.summary', { n: all.length, v: all.length - hiddenN, h: hiddenN })}</div>
       <input id="lib-search" class="m-input" placeholder="${t('m.lib.search')}" value="${esc(state.libQuery)}">
-      <div class="m-chan-list">
+      <div class="m-chips lib-chips">${chipDefs.map(([k, label, n]) => `<button class="m-chip ${f === k ? 'active' : ''}" data-lib-kind="${k}">${esc(label)}<span class="lib-n">${n}</span></button>`).join('')}</div>
+      <div class="m-chan-list lib-grid">
         ${list.map((c) => {
           const status = channelStatus(c);
+          const k = selKind(c);
+          const meta = [k !== 'none' ? t('m.kind.' + k) : '', c.count && k !== 'comic' ? t(countKey(c), { n: c.count }) : ''].filter(Boolean).join(' · ');
           return `
             <div class="m-chan ${c.hidden ? 'is-hidden' : ''}">
               <div class="m-chan-top">
-                <div class="m-chan-av" style="background:${coverBg(c)}">${esc(initialsOf(c.title))}</div>
+                <span class="lib-av" style="background:${coverBg(c)}">${esc(initialsOf(c.title))}<img src="${avatarUrl(c.id, false)}" alt="" data-cover="1"></span>
                 <div class="m-chan-info">
                   <div class="m-chan-title">${esc(c.title)}</div>
-                  <div class="m-chan-status s-${status}">${t('m.lib.status.' + status)}</div>
+                  ${meta ? `<div class="m-chan-meta">${esc(meta)}</div>` : ''}
+                  <div class="m-chan-status s-${status}">${t(status === 'course' && k !== 'course' ? 'm.lib.status.indexed' : 'm.lib.status.' + status)}</div>
                 </div>
               </div>
               <div class="m-chan-actions">
                 <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
-                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((k) => `
-                    <option value="${k}" ${selKind(c) === k ? 'selected' : ''}>${t('m.kind.' + k)}</option>`).join('')}
+                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((kk) => `
+                    <option value="${kk}" ${k === kk ? 'selected' : ''}>${t('m.kind.' + kk)}</option>`).join('')}
                 </select>
                 <button class="m-chip" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}">${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}</button>
               </div>
@@ -816,6 +830,7 @@ function renderLibraries() {
           `;
         }).join('')}
       </div>
+      ${list.length ? '' : `<p class="m-muted" style="margin-top:20px">${t('m.lib.none')}</p>`}
     </div>
   `;
 }
@@ -1085,7 +1100,7 @@ function renderCourseDetail() {
   const lastP = state.last && String(state.last.courseId) === String(c.id) ? state.lessons.find((l) => String(l.id) === String(state.last.lessonId) && !(progMap[l.id] && progMap[l.id].done)) : null;
   const resumeLesson = lastP || state.lessons.find((l) => progMap[l.id] && !progMap[l.id].done && progMap[l.id].pos > 0) || state.lessons.find((l) => !(progMap[l.id] && progMap[l.id].done)) || state.lessons[0];
   const resumeIdx = resumeLesson ? state.lessons.indexOf(resumeLesson) + 1 : 0;
-  const ctaLabel = allDone ? t('m.course.review') : !startedAny ? t('m.course.start') : `${t('m.course.continueN', { n: resumeIdx })} · ${esc(resumeLesson ? resumeLesson.title : '')}`;
+  const ctaLabel = allDone ? tk(c, 'm.course.review') : !startedAny ? tk(c, 'm.course.start') : `${tk(c, 'm.course.continueN', { n: resumeIdx })} · ${esc(resumeLesson ? resumeLesson.title : '')}`;
   const totalSec = state.lessons.reduce((s, l) => s + (l.duration || 0), 0);
   const secStat = (s) => { const ls = state.lessons.filter((l) => l.section === s); return `${ls.filter((l) => progMap[l.id] && progMap[l.id].done).length}/${ls.length}`; };
 
@@ -1115,7 +1130,7 @@ function renderCourseDetail() {
           <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
           <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
         </div>
-        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen']].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${t(k)}</button>`).join('')}</div>
+        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen']].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${tk(c, k)}</button>`).join('')}</div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -1320,10 +1335,10 @@ function renderPlayer() {
     if (document.getElementById('p-end')) return;
     const box = document.createElement('div');
     box.id = 'p-end'; box.className = 'm-p-end';
-    box.innerHTML = `<div class="m-p-end-ck">${icons.check()}</div><h3>${t(next ? 'm.player.chapterDone' : 'm.player.lastLesson')}</h3>
+    box.innerHTML = `<div class="m-p-end-ck">${icons.check()}</div><h3>${tk(c, next ? 'm.player.chapterDone' : 'm.player.lastLesson')}</h3>
       ${next ? `<button class="m-btn" id="pe-next">${icons.play(18)} ${t('m.player.next', { title: esc(next.title) })}</button>` : ''}
       <button class="m-btn secondary" id="pe-replay">${t('m.player.replay')}</button>
-      <button class="m-btn secondary" id="pe-back">${t('m.player.backCourse')}</button>`;
+      <button class="m-btn secondary" id="pe-back">${tk(c, 'm.player.backCourse')}</button>`;
     document.querySelector('.m-player').appendChild(box);
     box.querySelector('#pe-next')?.addEventListener('click', () => { clearInterval(timer); state.playerLesson = next; renderPlayer(); });
     box.querySelector('#pe-replay').onclick = () => { box.remove(); video.currentTime = 0; video.play().catch(() => {}); };
@@ -1571,6 +1586,7 @@ function bindMainEvents() {
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
     el.onclick = () => { if (el.dataset.seeKind === 'comic') { state.tab = 'reading'; } else { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; } render(); };
   });
+  document.querySelectorAll('[data-lib-kind]').forEach((el) => { el.onclick = () => { state.libKind = el.dataset.libKind; render(); }; });
   document.querySelectorAll('[data-kind-filter]').forEach((el) => {
     el.onclick = () => {
       state.kindFilter = el.dataset.kindFilter;
