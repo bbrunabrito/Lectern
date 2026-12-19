@@ -623,10 +623,12 @@ body.cr-open { overflow: hidden; }
 .cr-items { display: flex; flex-direction: column; gap: 8px; }
 .cr-list { padding-top: 2px; }
 .cr-row { gap: 12px; padding: 10px 12px; border-radius: 16px; }
-.cr-cover { width: 44px; height: 58px; border-radius: 8px; display: grid; place-items: center; flex: 0 0 auto; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; background: linear-gradient(160deg, #5b6cff, #2a3199); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.cr-cover { width: 52px; height: 74px; border-radius: 8px; display: grid; place-items: center; flex: 0 0 auto; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; background: linear-gradient(160deg, #5b6cff, #2a3199); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
 .cr-cover.f-cbr { background: linear-gradient(160deg, #f08a3c, #a8481a); }
 .cr-cover.f-pdf { background: linear-gradient(160deg, #e65a5a, #8f2323); }
 .cr-cover.f-epub { background: linear-gradient(160deg, #38b781, #1d6b49); }
+.cr-cover.has { background-size: cover; background-position: top center; background-repeat: no-repeat; }
+.cr-cover.has b { display: none; }
 .cr-meta { flex: 1; }
 .cr-meta small { display: flex; align-items: center; gap: 8px; }
 .cr-pill { background: rgba(91, 108, 255, 0.18); color: #aeb7ff; border-radius: 999px; padding: 1px 8px; font-weight: 600; }

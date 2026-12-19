@@ -206,6 +206,7 @@ function startLogin() {
   show('screen-login');
   if (!$('#phone').value) $('#phone').value = localStorage.getItem('lectern-phone') || ''; // remembered on this computer only
   paneLogin('loginPhone');
+  if (!$('#phone').value) api.getPhone().then((p) => { if (p && !$('#phone').value) $('#phone').value = p; }).catch(() => {}); // vindo da conta Lectern
   api.login();
 }
 function paneLogin(id) {
@@ -282,7 +283,7 @@ $$('[data-submit]').forEach((b) => b.onclick = () => {
   const el = $(kind === 'phone' ? '#phone' : kind === 'code' ? '#code' : '#password');
   $('#loginErr').textContent = '';
   api.submit(kind, el.value.trim());
-  if (kind === 'phone') localStorage.setItem('lectern-phone', el.value.trim()); // a wrong code or password must not erase the phone
+  if (kind === 'phone') { localStorage.setItem('lectern-phone', el.value.trim()); api.setPhone(el.value.trim()).catch(() => {}); } // a wrong code or password must not erase the phone
   else el.value = '';
   paneLogin('loginWait');
 });
@@ -543,7 +544,7 @@ async function renderAccount() {
   const up = state.accMode === 'up';
   $('#content').innerHTML = '<div class="card acc-card">' + (st.signedIn
     ? `<p class="muted">${esc(t('acc.help'))}</p><p><span class="dot-ok"></span><b>${esc(t('acc.as', { email: st.email }))}</b><br><small class="muted" id="accLast">${esc(t('acc.last', { when }))}</small></p>
-       <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button></div>`
+       <div class="row" style="gap:8px"><button class="btn primary" id="accSync">${esc(t('acc.sync'))}</button><button class="btn" id="accOut">${esc(t('acc.signout'))}</button><button class="btn" id="accForget">${esc(t('acc.forgetPhone'))}</button></div>`
     : `<p class="muted">${esc(t('acc.help'))}</p>
        <div class="acc-form"><input id="accEmail" type="email" placeholder="${esc(t('acc.email'))}" autocomplete="username" value="${esc(state.accEmail || '')}">
        <span class="pw"><input id="accPass" type="password" placeholder="${esc(t('acc.pass'))}" autocomplete="${up ? 'new-password' : 'current-password'}">${eyeBtn('accPass')}</span>
@@ -586,7 +587,8 @@ async function renderAccount() {
     $$('.acc-form input').forEach((i) => i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') $('#accGo').click(); }));
   }
   if ($('#accSync')) $('#accSync').onclick = (e) => run(e.target, () => api.syncNow());
-  if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); renderAccount(); };
+  if ($('#accOut')) $('#accOut').onclick = async () => { await api.syncSignOut(); localStorage.removeItem('lectern-phone'); renderAccount(); };
+  if ($('#accForget')) $('#accForget').onclick = async () => { if (!confirm(t('acc.forgetPhoneConfirm'))) return; await api.forgetPhone().catch(() => {}); localStorage.removeItem('lectern-phone'); toast(t('acc.ok')); };
 }
 async function loadAfterSync() {
   const prog = await api.getProgress();

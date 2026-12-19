@@ -3,6 +3,9 @@
 Histórico de versões do Lectern. O app do celular (Android) e o do computador (Windows) têm numeração própria.
 As notas de cada versão do celular também aparecem no aviso de atualização do app (`hosting/version.json`).
 
+## Não lançado
+- O telefone do login do Telegram também fica salvo na conta Lectern (celular e desktop): ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
+
 ## Desktop (Windows)
 
 ### 1.1.0 — 2026-12-09

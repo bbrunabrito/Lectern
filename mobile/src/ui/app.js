@@ -4,6 +4,7 @@ import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
+import { getCoverMode, setCoverMode, coverCount, coverClear } from './comic-cover.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { App as CapApp } from '@capacitor/app';
 import { pipSupported, pipSetState, pipEnter } from '../adapters/pip.js';
@@ -215,6 +216,18 @@ function renderOnboard() {
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
+// telefone vindo da conta Lectern (outro aparelho): preenche o campo se este aparelho ainda não tem
+async function hydratePhone() {
+  if (localStorage.getItem('lectern-phone')) return;
+  let p = '';
+  try { p = await api.getPhone(); } catch {}
+  const el = document.getElementById('l-val');
+  if (!p || !el || el.value || state.loginKind !== 'phone') return;
+  const cc = document.getElementById('l-cc');
+  const own = (cc && cc.value) || '+55';
+  if (p.startsWith(own)) { el.value = p.slice(own.length); } else { el.value = p; } // número com outro código fica inteiro (+...)
+}
+
 function renderLogin() {
   const step = state.loginStep;
   const up = step === 0 && state.loginMode === 'up';
@@ -310,6 +323,7 @@ function renderLogin() {
   };
 
   if (step >= 2) document.getElementById('l-val')?.focus();
+  if (step >= 2 && state.loginKind === 'phone') hydratePhone();
   document.getElementById('l-guide')?.addEventListener('click', () => { state._fromGuide = true; state.onboard = 2; renderOnboard(); });
   document.getElementById('l-skip')?.addEventListener('click', () => { state.loginStep = 1; state.loginErr = ''; renderLogin(); });
   document.getElementById('l-mode')?.addEventListener('click', () => { state.loginMode = up ? 'in' : 'up'; state.loginErr = ''; state.loginMsg = ''; renderLogin(); });
@@ -350,7 +364,8 @@ function renderLogin() {
         val = '+' + cc + d;
       }
       localStorage.setItem('lectern-cc', '+' + cc);
-      localStorage.setItem('lectern-phone', val.replace(/^\+/, '').slice(cc.length)); // lembra só neste aparelho
+      localStorage.setItem('lectern-phone', val.replace(/^\+/, '').slice(cc.length)); // lembra neste aparelho
+      api.setPhone(val).catch(() => {}); // e na conta Lectern, se estiver logada
     }
     state.loginBusy = true;
     renderLogin();
@@ -409,6 +424,8 @@ function coverInner(c) {
   return `<div class="m-cover-fallback" style="background:${coverBg(c)}"><span>${esc(initialsOf(c.title))}</span></div><img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">`;
 }
 function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : c.kind === 'video' ? 'm.card.videos' : 'm.card.lessons'; }
+// Texto do destaque da Início conforme o tipo do canal (filmes, episódios, vídeos ou aulas).
+function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : c.kind === 'video' ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
 function metaOf(c, pct) { return pct > 0 ? `${pct}%` : (c.count ? t(countKey(c), { n: c.count }) : ''); }
 function agoText(ts) {
   if (!ts) return '';
@@ -523,7 +540,7 @@ function renderHome() {
           <div class="m-hero-body">
             <div>
               <h2 class="m-hero-title">${esc(lastCourse.title)}</h2>
-              <p class="m-hero-sub">${t('m.home.heroSub', { done: lc.done, total: lc.total, pct: lastPct })}</p>
+              <p class="m-hero-sub">${t(heroSubKey(lastCourse), { done: lc.done, total: lc.total, pct: lastPct })}</p>
               ${lastNext ? `<p class="m-hero-sub m-hero-next">${t('m.home.heroNext', { title: esc(lastNext.title) })}</p>` : ''}
             </div>
             <button class="m-play-circle" aria-label="${t('m.course.continue')}">${icons.play(22)}</button>
@@ -748,6 +765,7 @@ function renderAccount() {
             <button id="btn-sync-now" class="m-btn">${t('m.account.syncNow')}</button>
             <button id="btn-sync-out" class="m-btn danger">${t('m.account.signOut')}</button>
           </div>
+          <button id="btn-forget-phone" class="m-btn" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
           <p class="m-muted" style="margin:0 0 12px">${t('m.account.syncOff')}</p>
@@ -795,6 +813,16 @@ function renderAccount() {
         <div class="m-muted" id="cache-info" style="margin-bottom:10px">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</div>
         <button id="btn-cache-clear" class="m-btn secondary">${t('m.cache.clear')}</button>
         <div id="cache-list">${cacheListHtml()}</div>
+      </div>
+
+      <div class="m-sec-label">${t('m.covers.title')}</div>
+      <div class="m-box">
+        <div class="m-muted" style="margin-bottom:10px">${t('m.covers.hint')}</div>
+        <div class="m-seg m-seg-inline" role="group" style="margin-bottom:10px">
+          ${[['wifi', 'm.covers.wifi'], ['off', 'm.covers.off']].map(([k, l]) => `<button class="${getCoverMode() === k ? 'active' : ''}" data-cover-mode="${k}">${t(l)}</button>`).join('')}
+        </div>
+        <div class="m-muted" id="covers-info" style="margin-bottom:10px">${t('m.covers.count', { n: coverCount() })}</div>
+        <button id="btn-covers-clear" class="m-btn secondary">${t('m.covers.clear')}</button>
       </div>
 
       <p class="m-muted" style="text-align:center;font-size:12px;margin-top:22px">Lectern Mobile ${esc(currentVersion().name)}</p>
@@ -1452,9 +1480,15 @@ function bindMainEvents() {
     await loadData();
     render();
   });
+  document.getElementById('btn-forget-phone')?.addEventListener('click', async () => {
+    if (!confirm(t('m.confirm.forgetPhone'))) return;
+    await api.forgetPhone().catch(() => {});
+    localStorage.removeItem('lectern-phone');
+  });
   document.getElementById('btn-sync-out')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.logoutSync'))) return;
     await api.syncSignOut();
+    localStorage.removeItem('lectern-phone');
     state.sync = {};
     render();
   });
@@ -1500,6 +1534,11 @@ function bindMainEvents() {
     const list = document.getElementById('cache-list'); if (list) list.innerHTML = '';
     const info = document.getElementById('cache-info');
     if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
+  });
+  document.querySelectorAll('[data-cover-mode]').forEach((el) => { el.onclick = () => { setCoverMode(el.dataset.coverMode); render(); }; });
+  document.getElementById('btn-covers-clear')?.addEventListener('click', async () => {
+    await coverClear();
+    const info = document.getElementById('covers-info'); if (info) info.textContent = t('m.covers.count', { n: 0 });
   });
   document.getElementById('btn-logout-tg')?.addEventListener('click', async () => {
     if (!confirm(t('m.confirm.logoutTg'))) return;
@@ -1569,4 +1608,4 @@ function goBack() {
 }
 try { CapApp.addListener('backButton', () => { if (!goBack()) CapApp.exitApp(); }); } catch {}
 
-boot();
+boot().finally(() => window.dispatchEvent(new Event('lectern:ready')));

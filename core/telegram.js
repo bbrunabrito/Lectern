@@ -553,20 +553,33 @@ class TelegramService extends Emitter {
   async getComicsPage(courseId, { limit = 60, offsetId = 0, search = '' } = {}) {
     this.busy();
     const { Api } = require('telegram');
-    const peer = await this._peer(courseId);
     const SCAN = 300; // mensagens-documento olhadas por página (nem todas são quadrinhos)
-    const items = [];
-    let last = 0, scanned = 0;
-    for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterDocument(), limit: SCAN, offsetId: Number(offsetId) || 0, search: search || undefined })) {
-      scanned++;
-      last = m.id;
-      const c = messageToComic(m, courseId);
-      if (!c) continue;
-      this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
-      items.push(c);
-      if (items.length >= limit) break;
+    const run = async () => {
+      const peer = await this._peer(courseId);
+      const items = [];
+      let last = 0, scanned = 0;
+      for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterDocument(), limit: SCAN, offsetId: Number(offsetId) || 0, search: search || undefined })) {
+        scanned++;
+        last = m.id;
+        const c = messageToComic(m, courseId);
+        if (!c) continue;
+        this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+        items.push(c);
+        if (items.length >= limit) break;
+      }
+      return { items, nextOffset: last, done: scanned < SCAN && items.length < limit };
+    };
+    // O gramjs não tem limite de tempo por requisição e dorme em silêncio em FLOOD_WAIT (<=60 s) ou
+    // com o WSS parado; se passar de 15 s, derruba a conexão, reconecta e tenta uma vez de novo.
+    const withTimeout = (p, ms) => { let to; return Promise.race([p, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), ms); })]).finally(() => clearTimeout(to)); };
+    try {
+      return await withTimeout(run(), 15000);
+    } catch (e) {
+      if (!/timeout/.test(String(e && e.message))) throw e;
+      try { await this.client.disconnect(); } catch {}
+      await withTimeout(this.client.connect(), 10000);
+      return await withTimeout(run(), 20000);
     }
-    return { items, nextOffset: last, done: scanned < SCAN && items.length < limit };
   }
 
   // Baixa o arquivo de um quadrinho inteiro (Buffer).
@@ -608,6 +621,59 @@ class TelegramService extends Emitter {
     };
     await Promise.all(Array.from({ length: Math.min(workers, total) }, one));
     if (failed) throw failed;
+    return out;
+  }
+
+  // Lê um intervalo de bytes do documento de um quadrinho (para abrir CBZ sem baixar tudo).
+  // O Telegram exige offset múltiplo de 4 KB e pedido que não cruze um bloco de 1 MB: usamos blocos alinhados de 256 KB.
+  async getComicRange(courseId, msgId, offset, length) {
+    this.busy();
+    const { Api } = require('telegram');
+    const bigInt = require('big-integer');
+    const BLOCK = 256 * 1024;
+    const key = courseId + ':' + msgId;
+    let h = this._rangeDocs && this._rangeDocs.get(key);
+    if (!h) {
+      const m = await this.getMessage(String(courseId), Number(msgId));
+      const doc = m && m.media && m.media.document;
+      if (!doc || !doc.size) throw new Error('sem documento');
+      await this.client.getSender(doc.dcId);
+      h = { doc, size: Number(doc.size), blocks: new Map(), loc: new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' }) };
+      (this._rangeDocs ||= new Map()).set(key, h);
+      if (this._rangeDocs.size > 4) this._rangeDocs.delete(this._rangeDocs.keys().next().value);
+    }
+    offset = Math.max(0, Math.floor(offset));
+    const end = Math.min(h.size, offset + Math.floor(length));
+    if (end <= offset) return new Uint8Array(0);
+    const block = (b) => {
+      let p = h.blocks.get(b);
+      if (!p) {
+        p = (async () => {
+          for (let tries = 1; ; tries++) {
+            try {
+              let to;
+              const req = this.client.invoke(new Api.upload.GetFile({ location: h.loc, offset: bigInt(b * BLOCK), limit: BLOCK, precise: true }), h.doc.dcId);
+              const r = await Promise.race([req, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), 20000); })]).finally(() => clearTimeout(to));
+              return Uint8Array.from(r.bytes);
+            } catch (e) { if (tries >= 4) throw e; await new Promise((res) => setTimeout(res, 300 * tries)); }
+          }
+        })();
+        h.blocks.set(b, p);
+        p.catch(() => h.blocks.delete(b));
+        if (h.blocks.size > 24) h.blocks.delete(h.blocks.keys().next().value);
+      }
+      return p;
+    };
+    const first = Math.floor(offset / BLOCK), last = Math.floor((end - 1) / BLOCK);
+    const out = new Uint8Array(end - offset);
+    for (let b0 = first; b0 <= last; b0 += 8) {
+      const ids = []; for (let b = b0; b < Math.min(last + 1, b0 + 8); b++) ids.push(b);
+      const parts = await Promise.all(ids.map(block));
+      ids.forEach((b, k) => {
+        const from = Math.max(offset, b * BLOCK), to = Math.min(end, b * BLOCK + parts[k].length);
+        if (to > from) out.set(parts[k].subarray(from - b * BLOCK, to - b * BLOCK), from - offset);
+      });
+    }
     return out;
   }
 

@@ -1,4 +1,6 @@
 import { cacheGet, cachePut } from './comic-cache.js';
+import { parseCentralDirectory, localDataStart } from '../../../core/zip-index.js';
+import { getCover, getCoverMode, toThumb } from './comic-cover.js';
 // Leitor de quadrinhos (canais marcados como "Quadrinhos"): lista de edições e leitor de CBZ, CBR e PDF.
 // Funciona como uma camada própria por cima do app (#comics-root), então não mexe nas outras telas.
 // As bibliotecas pesadas (JSZip, unrar, pdf.js) só carregam quando alguém abre um quadrinho.
@@ -75,6 +77,44 @@ async function fromImages(entries) {
   };
 }
 
+// CBZ por trechos: lê só o índice do ZIP (no fim do arquivo) e baixa cada página quando for aberta.
+// Devolve null se não der (zip64, criptografia, RAR, intervalo recusado...): o chamador baixa o arquivo inteiro.
+// Decisão: NÃO baixa o resto em segundo plano — gastaria centenas de MB disputando a conexão com as páginas,
+// e muita gente lê só algumas páginas. Reabrir o mesmo quadrinho reaproveita os blocos recentes em memória.
+const inflateRaw = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+async function openZipRanged(api, course, comic) {
+  const size = comic.size || 0;
+  if (!api.getComicRange || size < 2 * 1048576 || typeof DecompressionStream === 'undefined') return null;
+  try {
+    const range = (off, len) => api.getComicRange(course.id, comic.id, off, len);
+    let want = 256 * 1024, entries = null;
+    for (let i = 0; i < 5 && !entries; i++) {
+      want = Math.min(size, want);
+      const tail = await range(size - want, want);
+      if (tail.length !== want) return null;
+      const r = parseCentralDirectory(tail, size);
+      if (r.entries) entries = r.entries;
+      else if (want >= size || r.need > 32 * 1048576) return null;
+      else want = Math.max(r.need + 4096, want * 2);
+    }
+    if (!entries) return null;
+    const list = entries.filter((e) => !e.dir && IMG_RE.test(e.name) && !/__MACOSX|(^|\/)\./.test(e.name) && (e.method === 0 || e.method === 8))
+      .sort((a, b) => natural(a.name, b.name));
+    if (!list.length) return null;
+    const src = await fromImages(list.map((e) => ({
+      name: e.name,
+      load: async () => {
+        let buf = await range(e.offset, 30 + e.nameLen + e.extraLen + e.comp + 512);
+        const ds = localDataStart(buf);
+        if (buf.length < ds + e.comp) buf = await range(e.offset, ds + e.comp);
+        const data = buf.subarray(ds, ds + e.comp);
+        return e.method === 0 ? data : inflateRaw(data);
+      },
+    })));
+    return src;
+  } catch { return null; }
+}
+
 async function openZip(bytes) {
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(bytes);
@@ -139,17 +179,46 @@ async function openIssue(api, course, comic, onProgress) {
   const key = course.id + ':' + comic.id;
   let raw = await cacheGet(key); // já baixado antes? abre do disco
   const cached = !!raw;
+  if (!raw && (comic.format === 'cbz' || comic.format === 'cbr')) {
+    const ranged = await openZipRanged(api, course, comic);
+    if (ranged) { try { await ranged.probe(0); return ranged; } catch { ranged.destroy(); } } // 1ª página precisa abrir; senão baixa tudo
+  }
   if (!raw) raw = await api.getComicFile(course.id, comic.id, comic.format, onProgress);
   const bytes = raw instanceof Uint8Array ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : new Uint8Array(raw);
   if (!cached) cachePut(key, bytes); // em segundo plano; não atrasa a leitura
-  if (comic.format === 'pdf') return openPdf(bytes);
-  if (comic.format === 'cbr') {
+  return openBytes(comic.format, bytes);
+}
+
+async function openBytes(format, bytes) {
+  if (format === 'pdf') return openPdf(bytes);
+  if (format === 'cbr') {
     // alguns ".cbr" na verdade são ZIP: confere pela assinatura
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) return openZip(bytes);
     return openRar(bytes);
   }
-  if (comic.format === 'epub') return (await import('./book.js')).openEpub(bytes);
+  if (format === 'epub') return (await import('./book.js')).openEpub(bytes);
   return openZip(bytes);
+}
+
+// Capa = primeira página reduzida. Reaproveita os mesmos leitores de CBZ/CBR/PDF.
+async function coverBlob(format, bytes) {
+  const src = await openBytes(format, bytes);
+  try {
+    const holder = document.createElement('div');
+    await src.render(0, holder);
+    const el = holder.firstElementChild;
+    if (!el) return null;
+    const w = el.naturalWidth || el.width;
+    const h = el.naturalHeight || el.height;
+    if (!w || !h) return null;
+    return await toThumb(el, w, h);
+  } finally { try { src.destroy && src.destroy(); } catch {} }
+}
+
+async function coverFromRanged(api, course, comic) {
+  const src = await openZipRanged(api, course, comic);
+  if (!src) return null;
+  return thumbFrom(src);
 }
 
 // ---------- telas ----------
@@ -209,6 +278,37 @@ export function openComics({ api, course, t, onClose, resume }) {
     root.querySelector('#cr-retry')?.addEventListener('click', () => loadList());
     root.querySelector('#cr-clear')?.addEventListener('click', () => { ctx.filters.format = ''; ctx.filters.status = ''; root.querySelector('#cr-status').value = ''; paintItems(); });
     root.querySelectorAll('.cr-row').forEach((el) => { el.onclick = () => startReader(Number(el.dataset.idx)); });
+    watchCovers();
+  }
+
+  // Capas: as que já existem aparecem na hora; as outras só são geradas quando o item entra na tela.
+  let coverIO = null;
+  const showCover = (el, u) => { if (u && el.isConnected) { el.style.backgroundImage = `url("${u}")`; el.classList.add('has'); } };
+  function watchCovers() {
+    if (coverIO) coverIO.disconnect();
+    const visible = new Set();
+    const jobOf = (el) => {
+      const c = ctx.comics[Number(el.closest('.cr-row').dataset.idx)];
+      return c && {
+        key: course.id + ':' + c.id, size: c.size || 0, format: c.format,
+        visible: () => visible.has(el) && el.isConnected && !ctx.reader,
+        busy: () => !!ctx.reader,
+        download: () => api.getComicFile(course.id, c.id, c.format),
+        ranged: (c.format === 'cbz' || c.format === 'cbr') && api.getComicRange ? () => coverFromRanged(api, course, c) : null,
+        extract: (bytes) => coverBlob(c.format, bytes),
+      };
+    };
+    const ask = (el, peek) => { const j = jobOf(el); if (j) getCover(j, { peek }).then((u) => showCover(el, u)); };
+    const els = [...root.querySelectorAll('.cr-cover')];
+    els.forEach((el) => ask(el, true)); // o que já está guardado, sem baixar nada
+    if (getCoverMode() === 'off' || !('IntersectionObserver' in window)) return;
+    coverIO = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) { visible.add(e.target); if (!e.target.classList.contains('has')) setTimeout(() => visible.has(e.target) && ask(e.target, false), 400); } // 400 ms parado na tela: rolar rápido não dispara downloads
+        else visible.delete(e.target);
+      }
+    });
+    els.forEach((el) => coverIO.observe(el));
   }
 
   function renderList() {
@@ -252,10 +352,15 @@ export function openComics({ api, course, t, onClose, resume }) {
     paintItems();
   }
 
+  // Sem resposta do Telegram em 20 s o carregamento não fica girando para sempre: tenta de novo uma vez e, se falhar, mostra o erro com "tentar de novo".
+  const withTimeout = (p, ms) => { let to; return Promise.race([p, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('TIMEOUT')), ms); })]).finally(() => clearTimeout(to)); };
   const pageOf = async (offsetId) => {
-    if (api.getComicsPage) return api.getComicsPage(course.id, { limit: 60, offsetId, search: ctx.query.trim() });
-    const all = await api.getComics(course.id);
-    return { items: all, nextOffset: 0, done: true };
+    if (!api.getComicsPage) {
+      const all = await api.getComics(course.id);
+      return { items: all, nextOffset: 0, done: true };
+    }
+    const go = () => withTimeout(api.getComicsPage(course.id, { limit: 60, offsetId, search: ctx.query.trim() }), 20000);
+    try { return await go(); } catch (e) { if (e.message !== 'TIMEOUT') throw e; return go(); }
   };
 
   async function loadList(keepFocus) {

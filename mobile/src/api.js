@@ -47,12 +47,16 @@ export function createMobileApi() {
     syncStatus: async () => store.data.sync,
     syncSignIn: (email, password, create) => sync.signIn(email, password, !!create),
     syncSignOut: () => sync.signOut(),
+    getPhone: async () => store.getSecret('phone') || '',
+    setPhone: async (v) => { const p = String(v || '').trim(); if (p) store.setSecret('phone', p); else store.delSecret('phone'); if (sync.signedIn) sync.sync().catch(() => {}); return true; },
+    forgetPhone: () => sync.forgetPhone(),
     syncResetPassword: (email) => sync.resetPassword(email),
     syncNow: () => sync.sync(),
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
     getComics: (courseId) => tg.getComics(courseId),
     getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
     getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
+    getComicRange: (courseId, msgId, offset, length) => tg.getComicRange(courseId, msgId, offset, length),
     getFavorites: async () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])),
     // aulas/filmes favoritos com título (do índice já guardado no aparelho), para a tela Início
     getFavoriteLessons: async () => {

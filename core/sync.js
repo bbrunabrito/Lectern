@@ -117,6 +117,7 @@ class SyncService {
     clearTimeout(this._timer);
     this.store.delSecret('syncRefresh');
     this.store.delSecret('syncUid');
+    this.store.delSecret('phone'); // o telefone da conta não fica no aparelho depois de sair
     this._idToken = null;
     this.store.data.sync = {};
     this.store.save();
@@ -140,7 +141,8 @@ class SyncService {
     const f = j.fields || {};
     const tg = f.tgApiId && f.tgApiHash ? { apiId: String(f.tgApiId.stringValue), apiHash: String(f.tgApiHash.stringValue) } : null;
     const tmdb = f.tmdb && f.tmdb.stringValue ? String(f.tmdb.stringValue) : '';
-    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb };
+    const phone = f.tgPhone && f.tgPhone.stringValue ? String(f.tgPhone.stringValue) : '';
+    return { state: f.json ? JSON.parse(f.json.stringValue) : {}, at: Number((f.at && f.at.integerValue) || 0), tg, tmdb, phone };
   }
 
   async _putRemote(state, at) {
@@ -175,6 +177,24 @@ class SyncService {
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
   }
 
+  // Telefone do login do Telegram (só o número, sem código nem sessão) no documento privado da conta,
+  // para o próximo aparelho já vir preenchido. Vazio = apaga da conta.
+  async _putPhone(phone) {
+    const r = await fetch(DOC(this.uid) + '?updateMask.fieldPaths=tgPhone', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + (await this._token()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { tgPhone: { stringValue: String(phone || '') } } }),
+    });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || 'HTTP ' + r.status); }
+  }
+
+  // Esquecer o telefone: apaga neste aparelho e na conta (se estiver logada).
+  async forgetPhone() {
+    this.store.delSecret('phone');
+    if (this.signedIn) await this._putPhone('');
+    return true;
+  }
+
   _local() {
     const d = this.store.data;
     return { progress: d.progress, notes: d.notes, last: d.last, dismissed: d.dismissed, library: d.library, hidden: d.hidden, kinds: d.kinds, comics: d.comics || {}, favorites: d.favorites || {} };
@@ -198,6 +218,10 @@ class SyncService {
       const rt = (remote && remote.tmdb) || '';
       if (rt && !lt) this.store.setSecret('tmdb', rt);          // outro aparelho já cadastrou: usa aqui
       else if (lt && lt !== rt) await this._putTmdb(lt);        // este aparelho tem e a conta não
+      const lp = this.store.getSecret('phone') || '';
+      const rp = (remote && remote.phone) || '';
+      if (rp && !lp) this.store.setSecret('phone', rp);
+      else if (lp && lp !== rp) await this._putPhone(lp);
       d.sync = { ...(d.sync || {}), lastSync: now, error: '' };
       if (this.store._write) this.store._write(this.store.file, d); else this.store.flush();
     } catch (e) {

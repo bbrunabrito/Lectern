@@ -508,6 +508,38 @@ function get(url, headers = {}) {
     } finally { global.fetch = realFetch; }
   });
 
+  await ok('conta: telefone do Telegram sobe, chega em outro aparelho e pode ser esquecido', async () => {
+    const { SyncService } = require('../core/sync');
+    let doc = null;
+    const realFetch = global.fetch;
+    global.fetch = async (url, o = {}) => {
+      const body = o.body ? JSON.parse(o.body) : null;
+      if (o.method === 'PATCH') { doc = { fields: { ...(doc ? doc.fields : {}), ...body.fields } }; return { ok: true, status: 200, json: async () => ({}) }; }
+      return doc ? { ok: true, status: 200, json: async () => doc } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const mk = () => {
+      const secrets = { syncRefresh: 'r', syncUid: 'u' };
+      const store = { data: { progress: {}, notes: {}, last: null, dismissed: {}, library: {}, hidden: {}, kinds: {}, sync: {} }, file: 'x',
+        getSecret: (k) => secrets[k] || null, setSecret: (k, v) => { secrets[k] = String(v); }, delSecret: (k) => { delete secrets[k]; }, save() {}, flush() {} };
+      const s = new SyncService(store); s._idToken = 't'; s._expires = Date.now() + 1e6;
+      return { s, store };
+    };
+    try {
+      const a = mk(); a.store.setSecret('phone', '+5511999990000');
+      await a.s.sync();
+      const b = mk();
+      await b.s.sync();
+      assert.strictEqual(b.store.getSecret('phone'), '+5511999990000');
+      assert.ok(!('session' in doc.fields), 'a sessão do Telegram não sobe');
+      await b.s.forgetPhone();
+      assert.strictEqual(b.store.getSecret('phone'), null);
+      const c = mk(); await c.s.sync();
+      assert.strictEqual(c.store.getSecret('phone'), null, 'apagado na conta');
+      b.store.setSecret('phone', 'x'); b.s.signOut();
+      assert.strictEqual(b.store.getSecret('phone'), null, 'sair da conta apaga o telefone local');
+    } finally { global.fetch = realFetch; }
+  });
+
   await ok('quadrinhos: página lida de cada edição se junta pela mais recente', async () => {
     const { mergeState } = require('../core/sync');
     const m = mergeState({ comics: { c: { 1: { page: 5, at: 10 } } } }, { comics: { c: { 1: { page: 9, at: 20 }, 2: { page: 1, at: 5 } } } }, 0, 0);
@@ -653,4 +685,37 @@ ok('tipos: escolha explícita define biblioteca, e sincroniza pelo mais recente'
   assert.strictEqual(svc._kindOf('2', 'Animes AniCat'), 'anime');
   const m = mergeState({ kinds: { a: { kind: 'movie', at: 1 } } }, { kinds: { a: { kind: 'series', at: 2 } } }, 0, 0);
   assert.strictEqual(m.kinds.a.kind, 'series');
+});
+
+ok('zip por trechos: índice lido só do fim do arquivo (comentário, arquivo pequeno, índice fora do trecho)', async () => {
+  const JSZip = require('jszip');
+  const { parseCentralDirectory, localDataStart } = require('../core/zip-index');
+  const zlib = require('zlib');
+  const mk = async (n, comment, store) => {
+    const z = new JSZip();
+    for (let i = 0; i < n; i++) z.file(`p/${i + 1}.jpg`, crypto.randomBytes(300 + i), store ? { compression: 'STORE' } : { compression: 'DEFLATE' });
+    z.file('p/', null, { dir: true });
+    return z.generateAsync({ type: 'uint8array', comment });
+  };
+  // pequeno, com comentário, trecho = arquivo inteiro
+  const a = await mk(3, 'um comentário qualquer', true);
+  let r = parseCentralDirectory(a, a.length);
+  assert.deepStrictEqual(r.entries.filter((e) => !e.dir).map((e) => e.name), ['p/1.jpg', 'p/2.jpg', 'p/3.jpg']);
+  // cada entrada aponta para os dados certos
+  const e1 = r.entries.find((e) => e.name === 'p/2.jpg');
+  const ds = localDataStart(a.subarray(e1.offset, e1.offset + 30 + e1.nameLen + e1.extraLen + 100));
+  assert.strictEqual(e1.size, 301);
+  assert.strictEqual(a.subarray(e1.offset + ds, e1.offset + ds + e1.comp).length, 301);
+  // arquivo maior, trecho curto: pede mais; depois com o trecho certo lê tudo (deflate confere)
+  const b = await mk(400, 'c'.repeat(100), false);
+  const small = parseCentralDirectory(b.subarray(b.length - 200), b.length);
+  assert.ok(small.need > 200 && !small.entries);
+  r = parseCentralDirectory(b.subarray(b.length - small.need), b.length);
+  assert.strictEqual(r.entries.filter((e) => !e.dir).length, 400);
+  const e = r.entries.find((x) => x.name === 'p/10.jpg');
+  const start = e.offset + localDataStart(b.subarray(e.offset, e.offset + 30 + e.nameLen + e.extraLen + 64));
+  const raw = e.method === 8 ? zlib.inflateRawSync(Buffer.from(b.subarray(start, start + e.comp))) : b.subarray(start, start + e.comp);
+  assert.strictEqual(raw.length, 309);
+  // não é ZIP
+  assert.throws(() => parseCentralDirectory(new Uint8Array(1000), 1000), /NOT_ZIP/);
 });
