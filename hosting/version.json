@@ -1,13 +1,13 @@
 {
-  "versionCode": 11,
-  "versionName": "2.9",
+  "versionCode": 12,
+  "versionName": "3.0",
   "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Atualização dentro do app: baixa e instala a nova versão sem sair do Lectern. Na 2.8 vieram vídeos em estilo streaming, leitura como biblioteca com quadrinhos agrupados por série, capas, abertura animada e visual renovado.",
+  "notes": "Visual novo: Início em tela cheia com o que você estava vendo, cards com título na capa, barra lateral mais leve no tablet, Conta e Bibliotecas reorganizadas e abertura sem tela branca.",
   "desktop": {
     "version": "1.1.0",
     "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.1.0",
     "notes": "Tema claro e escuro, login e conta renovados, miniatura do vídeo e transmissão para a TV."
   },
   "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
-  "sha256": "16a20a54f35215331733816f0e861034da2021df1b7ada53441ce0b2f4c2fa77"
+  "sha256": "5e2e31f02eebe5929b286a3431cadb7bc93738fa4e602eac0a4875792437c968"
 }

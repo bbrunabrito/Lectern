@@ -6,6 +6,7 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 ## Desktop (Windows)
 
 ### Não lançado
+- Visual novo (Aurora): sidebar de vidro, botões com degradê, foco luminoso e Início com destaque grande e prateleiras. Usa o mesmo design system do celular (`design/`).
 - O telefone do login do Telegram também fica salvo na conta Lectern: ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
 - Tela de conta: campo do telefone, trocar senha, confirmar e-mail, excluir conta e dados na nuvem, resumo do que é sincronizado, erro da última sincronização, validação do telefone (formato internacional) e status do Telegram.
 
@@ -21,6 +22,17 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 - Primeira versão do instalador para Windows.
 
 ## Celular (Android)
+
+### 3.0 — 2026-12-19
+- Visual novo em todo o app, com a fonte Urbanist e o fundo Aurora.
+- Início em tela cheia: o que você estava vendo aparece grande no topo, com a capa ao fundo, o pôster ao lado e o botão "Continuar". Menos blocos e mais respiro; a busca virou um ícone.
+- Cards com o título e o progresso sobre a capa; canais sem capa ganharam um degradê com brilho.
+- Tablet deitado: barra lateral mais leve, com a marca do Lectern no topo e o item ativo numa pílula de luz.
+- Conta reorganizada em grupos de ajustes, com botões pequenos ao lado de cada item; "Excluir conta" virou um link discreto.
+- Bibliotecas: o tipo do canal virou uma pílula e "Ocultar" um ícone de olho.
+- Abertura: o anel do ícone fecha inteiro, o brilho não vaza mais na borda e não pisca mais uma tela branca ao abrir.
+- Botão "Continuar episódio" não fica mais sob a sombra do pôster.
+- Cores revisadas para ter contraste suficiente nos temas claro e escuro.
 
 ### 2.9 — 2026-12-19
 - Atualização dentro do app: em Conta, "Verificar atualização"; quando há versão nova, o cartão baixa o APK com barra de progresso e abre o instalador do Android (o Android pede a confirmação e só aceita a mesma assinatura). O arquivo é conferido (SHA-256, pacote e versão) antes de instalar.
