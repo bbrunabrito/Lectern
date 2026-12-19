@@ -513,6 +513,7 @@ function renderHome() {
   const kinds = kindsPresent();
   const top = `
       <div class="m-topbar">
+        <span class="m-mark${state._markShown ? '' : ' draw'}" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none"><rect class="mk-ring" x="8" y="8" width="104" height="104" rx="30"/><path class="mk-pg" d="M60 44 C50 38 36 38 26 42 V86 C36 82 50 82 60 88 Z"/><path class="mk-pg r" d="M60 44 C70 38 84 38 94 42 V86 C84 82 70 82 60 88 Z"/><path class="mk-play" d="M72 52 L88 61 L72 70 Z"/></svg></span>
         <div class="m-greet"><small>${firstName ? greet + ',' : 'Lectern'}</small><b>${esc(firstName || greet)}</b></div>
         ${state.streak >= 1 ? `<div class="m-streak" title="${esc(streakText)}" aria-label="${esc(streakText)}">🔥 ${state.streak}</div>` : ''}
         <button class="m-avatar-btn" id="btn-go-account" aria-label="${t('m.nav.account')}">${icons.account()}</button>
@@ -1413,8 +1414,12 @@ function render() {
   else if (state.tab === 'libraries') body = renderLibraries();
   else body = renderAccount();
 
-  root.innerHTML = `<div class="m-app">${body}${renderTabs()}</div>`;
+  const entering = state._lastTab !== state.tab; // só ao trocar de aba (não a cada letra digitada)
+  state._lastTab = state.tab;
+  root.innerHTML = `<div class="m-app${entering ? ' enter' : ''}">${body}${renderTabs()}</div>`;
+  if (entering) window.scrollTo(0, 0); // trocar de aba começa pelo topo
   bindMainEvents();
+  if (state.tab === 'home') state._markShown = true;
   if (state.tab === 'reading') hydrateReadingCovers();
 }
 

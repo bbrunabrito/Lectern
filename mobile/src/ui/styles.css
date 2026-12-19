@@ -949,3 +949,85 @@ body.pip .m-player video { object-fit: contain !important; }
 .lb-fill { flex: 1 0 16px; padding-top: calc((128px - 16px) * 1.5); }
 .lb-fill .lb-board { margin: 0; border-radius: 0 3px 3px 0; }
 .lb-book:nth-last-child(2) .lb-board { border-radius: 0; }
+
+/* =====================================================================
+   Identidade "Aurora": o clima da abertura em todo o app
+   (brilho suave ao fundo, grade fina, entradas escalonadas, abas com luz)
+   ===================================================================== */
+:root { --aurora-a: rgba(124, 140, 255, .20); --aurora-b: rgba(168, 85, 247, .13); --grid: rgba(255, 255, 255, .028); --glass: rgba(16, 18, 24, .78); --glow: 0 0 0 1px rgba(124,140,255,.35), 0 10px 34px rgba(124,140,255,.22); }
+:root[data-theme="light"] { --aurora-a: rgba(75, 91, 230, .13); --aurora-b: rgba(168, 85, 247, .08); --grid: rgba(20, 22, 29, .035); --glass: rgba(255, 255, 255, .82); --glow: 0 0 0 1px rgba(75,91,230,.3), 0 10px 30px rgba(75,91,230,.16); }
+
+html { background: var(--bg); }
+body { background: transparent; }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(60vmax 60vmax at 88% -8%, var(--aurora-a), transparent 62%),
+    radial-gradient(55vmax 55vmax at -12% 108%, var(--aurora-b), transparent 60%),
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 44px 44px;
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, rgba(0,0,0,.35));
+          mask-image: linear-gradient(180deg, #000 55%, rgba(0,0,0,.35));
+  animation: au-drift 26s ease-in-out infinite alternate; }
+@keyframes au-drift { from { background-position: 0 0, 0 0, 0 0, 0 0; transform: scale(1); } to { background-position: 0 0, 0 0, 0 44px, 44px 0; transform: scale(1.06); } }
+.m-app, .sv-page { background: transparent; }
+
+/* topo da Início: marca que se desenha uma vez + nome em degradê */
+.m-mark { flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: var(--accent); background: linear-gradient(145deg, rgba(124,140,255,.16), rgba(124,140,255,.04)); border: 1px solid rgba(124,140,255,.28); box-shadow: 0 6px 20px rgba(124,140,255,.18); }
+.m-mark svg { width: 28px; height: 28px; overflow: visible; }
+.m-mark .mk-ring { stroke: currentColor; stroke-width: 6; stroke-linecap: round; opacity: .0; }
+.m-mark .mk-pg { fill: rgba(124,140,255,.12); stroke: currentColor; stroke-width: 5; stroke-linejoin: round; }
+.m-mark .mk-play { fill: currentColor; }
+.m-mark.draw .mk-pg { stroke-dasharray: 260; stroke-dashoffset: 260; animation: mk-draw .9s cubic-bezier(.6,.05,.2,1) .15s forwards; }
+.m-mark.draw .mk-pg.r { animation-delay: .35s; }
+.m-mark.draw .mk-play { transform-origin: 80px 61px; animation: mk-pop .45s cubic-bezier(.2,1.6,.4,1) .9s both; }
+@keyframes mk-draw { to { stroke-dashoffset: 0; } }
+@keyframes mk-pop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+.m-greet b { background: linear-gradient(95deg, var(--text) 30%, var(--accent)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+
+/* títulos de seção ganham um marcador de luz */
+.m-sec-title, .lb-shelf-title { position: relative; padding-left: 12px; }
+.m-sec-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 4px; height: 1.1em; margin-top: -.55em; border-radius: 2px; background: linear-gradient(180deg, var(--accent), #A855F7); box-shadow: 0 0 12px rgba(124,140,255,.6); }
+.lb-shelf-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 4px; height: 1.1em; margin-top: -.55em; border-radius: 2px; background: var(--shelf-accent); }
+
+/* destaque "Continuar": borda de luz que gira devagar e botão que pulsa */
+.m-hero { isolation: isolate; border-color: transparent; box-shadow: var(--glow); }
+.m-hero::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; z-index: 2; pointer-events: none;
+  background: conic-gradient(from var(--au-a, 0deg), rgba(124,140,255,0), rgba(124,140,255,.9), rgba(168,85,247,.7), rgba(124,140,255,0) 40%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: au-spin 6s linear infinite; }
+@property --au-a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes au-spin { to { --au-a: 360deg; } }
+.m-play-circle { position: relative; box-shadow: 0 6px 22px rgba(124,140,255,.5); }
+.m-play-circle::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--accent); opacity: 0; animation: au-ring 2.4s ease-out infinite; }
+@keyframes au-ring { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(1.7); opacity: 0; } }
+.sv-btn.primary { box-shadow: 0 8px 26px rgba(242,243,247,.18); }
+
+/* cartões: respondem ao toque e sobem um pouco */
+.m-car-item, .sv-poster, .sv-wide, .m-card, .lb-book, .cr-book, .cr-stack, .m-fav-row, .m-lesson { transition: transform .18s ease, filter .18s ease; }
+.m-car-item:active, .sv-poster:active, .sv-wide:active, .m-card:active, .lb-book:active, .cr-book:active, .cr-stack:active, .m-fav-row:active { transform: scale(.965); }
+.m-car-cover, .sv-poster-cover, .sv-wide-cover, .m-card-cover { box-shadow: 0 10px 24px rgba(0,0,0,.34); }
+:root[data-theme="light"] .m-car-cover, :root[data-theme="light"] .sv-poster-cover, :root[data-theme="light"] .sv-wide-cover, :root[data-theme="light"] .m-card-cover { box-shadow: 0 8px 20px rgba(20,24,60,.16); }
+.m-chip.active { box-shadow: 0 4px 16px rgba(124,140,255,.4); }
+
+/* barra de abas em vidro; a aba ativa ganha uma pílula de luz e o ícone dá um pulo */
+.m-tabs { background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); border-top-color: transparent; box-shadow: 0 -1px 0 var(--border), 0 -12px 30px rgba(0,0,0,.18); }
+.m-tab { position: relative; transition: color .2s ease; }
+.m-tab svg { transition: transform .25s cubic-bezier(.2,1.5,.4,1); }
+.m-tab.active::before { content: ''; position: absolute; top: 6px; width: 54px; height: 30px; border-radius: 15px; background: radial-gradient(closest-side, rgba(124,140,255,.34), rgba(124,140,255,.10) 70%, transparent); animation: au-pill .35s ease both; }
+.m-tab.active svg { transform: translateY(-1px) scale(1.12); position: relative; }
+.m-tab.active span { font-weight: 700; }
+@keyframes au-pill { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: scale(1); } }
+
+/* entrada escalonada ao trocar de aba */
+.m-app.enter .m-page > *, .m-app.enter .sv-hero, .m-app.enter .sv-rows > *, .m-app.enter .lb-page > * { animation: au-up .5s cubic-bezier(.2,.8,.2,1) both; }
+.m-app.enter .m-page > :nth-child(1), .m-app.enter .sv-rows > :nth-child(1) { animation-delay: .02s; }
+.m-app.enter .m-page > :nth-child(2), .m-app.enter .sv-rows > :nth-child(2) { animation-delay: .07s; }
+.m-app.enter .m-page > :nth-child(3), .m-app.enter .sv-rows > :nth-child(3) { animation-delay: .12s; }
+.m-app.enter .m-page > :nth-child(4), .m-app.enter .sv-rows > :nth-child(4) { animation-delay: .17s; }
+.m-app.enter .m-page > :nth-child(5), .m-app.enter .sv-rows > :nth-child(5) { animation-delay: .22s; }
+.m-app.enter .m-page > :nth-child(n+6), .m-app.enter .sv-rows > :nth-child(n+6) { animation-delay: .27s; }
+@keyframes au-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, .m-hero::before, .m-play-circle::after, .m-mark.draw .mk-pg, .m-mark.draw .mk-play, .m-app.enter * { animation: none !important; }
+  .m-mark .mk-pg { stroke-dashoffset: 0 !important; }
+}
