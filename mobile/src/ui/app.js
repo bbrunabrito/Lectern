@@ -885,11 +885,11 @@ function renderAccount() {
           <label class="m-muted" for="acc-phone" style="display:block;margin-top:14px">${t('m.account.phoneLabel')}</label>
           <input id="acc-phone" class="m-input" type="tel" inputmode="tel" autocomplete="tel" placeholder="+5511999999999">
           <div class="m-muted" style="margin:6px 0 8px">${t('m.account.phoneHelp')}</div>
-          <button id="btn-save-phone" class="m-btn">${t('m.account.phoneSave')}</button>
-          <button id="btn-forget-phone" class="m-btn" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
+          <button id="btn-save-phone" class="m-btn secondary">${t('m.account.phoneSave')}</button>
+          <button id="btn-forget-phone" class="m-btn secondary" style="margin-top:10px">${t('m.account.forgetPhone')}</button>
           <label class="m-muted" for="acc-newpass" style="display:block;margin-top:14px">${t('m.account.changePass')}</label>
           <input id="acc-newpass" class="m-input" type="password" autocomplete="new-password" placeholder="${t('m.account.newPass')}">
-          <button id="btn-change-pass" class="m-btn" style="margin-top:8px">${t('m.account.changePassBtn')}</button>
+          <button id="btn-change-pass" class="m-btn secondary" style="margin-top:8px">${t('m.account.changePassBtn')}</button>
           <button id="btn-delete-account" class="m-btn danger" style="margin-top:18px">${t('m.account.deleteAccount')}</button>
         ` : `
           ${state.syncExpired ? `<p class="m-err" style="margin:0 0 12px">${t('m.account.expired')}</p>` : ''}
@@ -1485,7 +1485,7 @@ function updateCardHtml() {
   if (ui.phase === 'downloading') body = `<div class="m-upd-bar" role="progressbar" aria-valuenow="${ui.pct || 0}" aria-valuemin="0" aria-valuemax="100"><i style="width:${ui.pct || 0}%"></i></div><small>${t('m.update.downloading', { pct: ui.pct || 0 })}</small>`;
   else if (ui.phase === 'need-permission') body = `<small>${t('m.update.permHint')}</small><div class="m-upd-actions"><button class="m-btn" data-upd="allow">${t('m.update.allow')}</button><button class="m-btn secondary" data-upd="install">${t('m.update.install')}</button></div>`;
   else if (ui.phase === 'installing') body = `<small>${t('m.update.installing')}</small>`;
-  else if (ui.phase === 'error') body = `<small>${esc(t('m.update.err', { msg: ui.message || '' }))}</small><div class="m-upd-actions"><button class="m-btn" data-upd="start">${t('m.update.retry')}</button></div>`;
+  else if (ui.phase === 'error') body = `<small>${esc(t('m.update.err', { msg: ui.message || '' }))}</small><div class="m-upd-actions"><button class="m-btn" data-upd="start">${t('m.update.retry')}</button><button class="m-btn secondary" data-upd="web">${t('m.update.web')}</button></div>`;
   else body = `${u.notes ? `<small>${esc(u.notes)}</small>` : ''}<div class="m-upd-actions"><button class="m-btn" data-upd="start">${t('m.update.btn')}</button></div>`;
   return `<div class="m-update" data-upd-card><div class="m-upd-main"><b>${t('m.update.title', { v: esc(u.name) })}</b>${body}</div></div>`;
 }
@@ -1504,6 +1504,7 @@ function bindUpdateButtons() {
       const a = b.dataset.upd;
       if (a === 'start') startUpdate();
       else if (a === 'allow') openInstallSettings();
+      else if (a === 'web' && state.update) window.open(state.update.url, '_blank', 'noopener');
       else if (a === 'install') continueInstall((st) => { state.updUi = st; refreshUpdateCards(); });
     };
   });
