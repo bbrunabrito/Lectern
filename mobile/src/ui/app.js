@@ -4,7 +4,7 @@ import { icons } from './icons.js';
 import { openComics } from './comics.js';
 import { checkUpdate, currentVersion } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
-import { getCoverMode, setCoverMode, coverCount, coverClear } from './comic-cover.js';
+import { getCoverMode, setCoverMode, coverCount, coverClear, peekCover } from './comic-cover.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { App as CapApp } from '@capacitor/app';
 import { pipSupported, pipSetState, pipEnter } from '../adapters/pip.js';
@@ -604,9 +604,79 @@ function renderHome() {
   `;
 }
 
+// ---- Vídeos em estilo streaming: destaque grande + fileiras que deslizam. Com busca ou filtro, volta à grade. ----
+function posterHtml(c) {
+  const pct = coursePct(c.id);
+  return `
+    <div class="sv-poster" data-open-course="${esc(c.id)}">
+      <div class="sv-poster-cover">${coverInner(c)}${favBtn('c:' + c.id)}
+        ${pct > 0 && pct < 100 ? `<div class="m-prog-bar"><div class="m-prog-fill" style="width:${Math.max(pct, 4)}%"></div></div>` : ''}
+      </div>
+      <div class="sv-name">${esc(c.title)}</div>
+      <div class="sv-meta">${metaOf(c, pct)}</div>
+    </div>`;
+}
+function wideHtml(c) {
+  const pct = coursePct(c.id);
+  const lc = courseCounts(c.id);
+  return `
+    <div class="sv-wide" data-open-course="${esc(c.id)}">
+      <div class="sv-wide-cover" style="background:${coverBg(c)}">
+        <img src="${avatarUrl(c.id, true)}" alt="" data-cover="1">
+        <span class="sv-wide-play">${icons.play(16)}</span>
+        <div class="m-prog-bar"><div class="m-prog-fill" style="width:${Math.max(pct, 4)}%"></div></div>
+      </div>
+      <div class="sv-name">${esc(c.title)}</div>
+      <div class="sv-meta">${lc.total ? `${lc.done}/${lc.total} · ` : ''}${pct}%</div>
+    </div>`;
+}
+function svRow(title, items, fn, kind) {
+  if (!items.length) return '';
+  return `<section class="sv-row"><div class="m-sec-head"><h2 class="m-sec-title">${title}</h2>${kind ? `<button class="m-link" data-kind-filter="${kind}">${t('m.home.seeAll')}</button>` : ''}</div>
+    <div class="m-carousel">${items.map(fn).join('')}</div></section>`;
+}
 function renderCourses() {
   const q = state.coursesQuery.toLowerCase();
-  const list = shownVideos().filter((c) => {
+  const filtering = !!q || state.kindFilter !== 'all' || state.coursesFilter !== 'all' || state.cSearchOpen;
+  const vids = shownVideos();
+  const chips = `<div class="m-chips sv-chips">
+        ${['all', ...videoKindsPresent()].map((k) => `<button class="m-chip ${state.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${t(k === 'all' ? 'm.home.all' : 'm.kind.' + k)}</button>`).join('')}
+      </div>`;
+
+  if (!filtering && vids.length) {
+    const hero = (state.last && vids.find((c) => c.id === state.last.courseId)) || vids.find((c) => courseStarted(c.id) && coursePct(c.id) < 100) || vids[0];
+    const hp = coursePct(hero.id);
+    const hc = courseCounts(hero.id);
+    const started = vids.filter((c) => courseStarted(c.id) && coursePct(c.id) < 100);
+    const done = vids.filter((c) => coursePct(c.id) >= 100);
+    const favs = vids.filter((c) => isFav('c:' + c.id));
+    return `
+    <div class="sv-page">
+      <section class="sv-hero" style="background:${coverBg(hero)}">
+        <img class="sv-hero-bg" src="${avatarUrl(hero.id, true)}" alt="" data-cover="1">
+        <div class="sv-hero-shade"></div>
+        <div class="sv-hero-top">${chips}<button class="sv-round" id="sv-search" aria-label="${t('m.courses.search')}">${icons.search()}</button></div>
+        <div class="sv-hero-body">
+          <div class="sv-eyebrow">${t('m.kind.' + kindOf(hero))}${hc.total ? ' · ' + t(countKey(hero), { n: hc.total }) : ''}</div>
+          <h1 class="sv-hero-title">${esc(hero.title)}</h1>
+          <div class="sv-hero-meta">${hp > 0 ? t(heroSubKey(hero), { done: hc.done, total: hc.total, pct: hp }) : t('m.sv.notStarted')}</div>
+          <div class="sv-hero-btns">
+            <button class="sv-btn primary" data-open-course="${esc(hero.id)}">${icons.play(18)} ${hp > 0 ? t('m.course.continue') : t('m.sv.play')}</button>
+            ${favBtn('c:' + hero.id)}
+          </div>
+        </div>
+        <div class="m-prog-bar"><div class="m-prog-fill" style="width:${hp}%"></div></div>
+      </section>
+      <div class="sv-rows">
+        ${svRow(t('m.sv.continue'), started, wideHtml)}
+        ${videoKindsPresent().map((k) => svRow(t('m.kind.' + k), vids.filter((c) => kindOf(c) === k).slice(0, 20), posterHtml, k)).join('')}
+        ${svRow(t('m.courses.favs'), favs, posterHtml)}
+        ${svRow(t('m.sv.done'), done, posterHtml)}
+      </div>
+    </div>`;
+  }
+
+  const list = vids.filter((c) => {
     if (state.kindFilter !== 'all' && kindOf(c) !== state.kindFilter) return false;
     if (q && !c.title.toLowerCase().includes(q)) return false;
     const pct = coursePct(c.id);
@@ -615,42 +685,17 @@ function renderCourses() {
     if (state.coursesFilter === 'favs') return isFav('c:' + c.id);
     return true;
   });
-
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.courses')}</h1>
       <input id="c-search" class="m-input" placeholder="${t('m.courses.search')}" value="${esc(state.coursesQuery)}">
-      <div class="m-chips">
-        ${['all', ...videoKindsPresent()].map((k) => `
-          <button class="m-chip ${state.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${t(k === 'all' ? 'm.home.all' : 'm.kind.' + k)}</button>
-        `).join('')}
-      </div>
+      ${chips}
       <div class="m-seg" role="group">
-        ${['all', 'inProgress', 'done', 'favs'].map((f) => `
-          <button class="${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>
-        `).join('')}
+        ${['all', 'inProgress', 'done', 'favs'].map((f) => `<button class="${state.coursesFilter === f ? 'active' : ''}" data-c-filter="${f}">${t('m.courses.' + f)}</button>`).join('')}
       </div>
-      <div class="m-grid">
-        ${list.map((c) => {
-          const pct = coursePct(c.id);
-          return `
-            <div class="m-card" data-open-course="${esc(c.id)}">
-              <div class="m-card-cover">
-                ${coverInner(c)}
-                ${favBtn('c:' + c.id)}
-                <div class="m-prog-bar"><div class="m-prog-fill" style="width:${pct}%"></div></div>
-              </div>
-              <div class="m-card-body">
-                <div class="m-card-title">${esc(c.title)}</div>
-                <div class="m-card-meta">${metaOf(c, pct)}</div>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
+      <div class="sv-grid">${list.map(posterHtml).join('')}</div>
       ${list.length ? '' : `<p class="m-muted" style="margin-top:20px">${t('m.courses.empty')}</p>`}
-    </div>
-  `;
+    </div>`;
 }
 
 // Valor do seletor de tipo: o tipo atual do canal, ou "none" se não for nada disso.
@@ -661,26 +706,70 @@ function selKind(c) {
   return 'none';
 }
 
+// ---- Leitura como biblioteca: "Lendo agora" no topo e uma prateleira por canal com o que você leu/favoritou ----
+function lbBook(l, cls) {
+  const c = state.courses.find((x) => x.id === l.courseId) || { id: l.courseId, title: l.title };
+  const h = hueOf(l.title);
+  return `<button class="lb-book ${cls || ''}" data-resume-comic="${esc(l.courseId)}|${esc(l.id)}" data-rtitle="${esc(l.title)}" aria-label="${esc(l.title)}">
+      <span class="lb-cover" data-rcover="${esc(l.courseId + ':' + l.id)}" style="background:linear-gradient(160deg,hsl(${h} 45% 40%),hsl(${(h + 30) % 360} 50% 14%))">
+        ${l.page != null ? `<i class="cr-tag">${esc(t('m.comics.pageTag', { n: (l.page || 0) + 1 }))}</i>` : ''}<b>${esc(l.title)}</b>
+      </span>
+      <span class="lb-board" aria-hidden="true"></span>
+      <span class="lb-label">${esc(l.title)}</span>
+      <span class="lb-sub">${esc(c.title || '')}</span>
+    </button>`;
+}
 function renderReading() {
   const q = state.readingQuery.toLowerCase();
-  const list = shownComics().filter((c) => !q || c.title.toLowerCase().includes(q));
+  const all = shownComics();
+  const list = all.filter((c) => !q || c.title.toLowerCase().includes(q));
+  const has = (cid) => all.some((c) => c.id === cid);
+  const rc = (state.recentComics || []).filter((l) => has(l.courseId));
+  const fc = (state.favComics || []).filter((l) => has(l.courseId) && isFav('m:' + l.courseId + ':' + l.id));
+  const now = !q && rc[0];
+  const nowC = now && all.find((c) => c.id === now.courseId);
+  const shelf = (c) => {
+    const seen = new Set();
+    const books = [...rc, ...fc].filter((l) => l.courseId === c.id && !seen.has(String(l.id)) && seen.add(String(l.id))).slice(0, 12);
+    return `
+      <section class="lb-shelf">
+        <div class="m-sec-head"><h2 class="lb-shelf-title">${esc(c.title)}</h2><button class="m-link lb-open" data-open-course="${esc(c.id)}">${t('m.lb.open')}</button></div>
+        <div class="lb-row">
+          ${books.map((l) => lbBook(l)).join('')}
+          <button class="lb-book lb-channel" data-open-course="${esc(c.id)}" aria-label="${esc(c.title)}">
+            <span class="lb-cover" style="background:${coverBg(c)}">${coverInner(c)}</span>
+            <span class="lb-board" aria-hidden="true"></span>
+            <span class="lb-label">${books.length ? t('m.lb.more') : t('m.lb.open')}</span>
+            <span class="lb-sub">${t('m.kind.comic')}</span>
+          </button>
+          <span class="lb-fill" aria-hidden="true"><span class="lb-board"></span></span>
+        </div>
+      </section>`;
+  };
   return `
-    <div class="m-page">
-      <h1 class="m-title">${t('m.nav.reading')}</h1>
-      ${shownComics().length ? `<input id="r-search" class="m-input" placeholder="${t('m.reading.search')}" value="${esc(state.readingQuery)}">` : ''}
-      <div class="m-grid">
-        ${list.map((c) => `
-          <div class="m-card" data-open-course="${esc(c.id)}">
-            <div class="m-card-cover">${coverInner(c)}${favBtn('c:' + c.id)}</div>
-            <div class="m-card-body">
-              <div class="m-card-title">${esc(c.title)}</div>
-              <div class="m-card-meta">${t('m.kind.comic')}</div>
-            </div>
-          </div>`).join('')}
-      </div>
-      ${shownComics().length ? '' : `<div class="m-box" style="margin-top:16px"><p class="m-muted" style="margin:0 0 12px">${t('m.reading.empty')}</p><button class="m-btn secondary" id="btn-go-libs">${t('m.nav.libraries')}</button></div>`}
+    <div class="m-page lb-page">
+      <h1 class="lb-title">${t('m.lb.title')}</h1>
+      ${all.length ? `<input id="r-search" class="m-input" placeholder="${t('m.reading.search')}" value="${esc(state.readingQuery)}">` : ''}
+      ${now ? `
+        <section class="lb-now" data-resume-comic="${esc(now.courseId)}|${esc(now.id)}" data-rtitle="${esc(now.title)}">
+          <span class="lb-cover lb-now-cover" data-rcover="${esc(now.courseId + ':' + now.id)}" style="background:linear-gradient(160deg,hsl(${hueOf(now.title)} 45% 40%),hsl(${(hueOf(now.title) + 30) % 360} 50% 14%))"><b>${esc(now.title)}</b></span>
+          <div class="lb-now-body">
+            <div class="lb-eyebrow">${t('m.lb.now')}${nowC ? ' · ' + esc(nowC.title) : ''}</div>
+            <h2 class="lb-now-title">${esc(now.title)}</h2>
+            <div class="lb-now-meta">${esc(t('m.comics.stoppedAt', { n: (now.page || 0) + 1 }))}</div>
+            <button class="sv-btn primary lb-now-btn">${t('m.lb.continue')}</button>
+          </div>
+        </section>` : ''}
+      ${list.map(shelf).join('')}
+      ${all.length ? '' : `<div class="m-box" style="margin-top:16px"><p class="m-muted" style="margin:0 0 12px">${t('m.reading.empty')}</p><button class="m-btn secondary" id="btn-go-libs">${t('m.nav.libraries')}</button></div>`}
     </div>
   `;
+}
+// Capas já guardadas dos quadrinhos (sem baixar nada) para a biblioteca.
+function hydrateReadingCovers() {
+  document.querySelectorAll('[data-rcover]').forEach((el) => {
+    peekCover(el.dataset.rcover).then((u) => { if (u && el.isConnected) { el.style.backgroundImage = `url("${u}")`; el.classList.add('has'); } });
+  });
 }
 
 function renderLibraries() {
@@ -1326,6 +1415,7 @@ function render() {
 
   root.innerHTML = `<div class="m-app">${body}${renderTabs()}</div>`;
   bindMainEvents();
+  if (state.tab === 'reading') hydrateReadingCovers();
 }
 
 function bindMainEvents() {
@@ -1383,7 +1473,8 @@ function bindMainEvents() {
     };
   });
 
-  document.getElementById('c-search')?.addEventListener('input', (e) => { state.coursesQuery = e.target.value; render(); });
+  document.getElementById('c-search')?.addEventListener('input', (e) => { state.coursesQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('c-search'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} } });
+  document.getElementById('sv-search')?.addEventListener('click', () => { state.cSearchOpen = true; render(); document.getElementById('c-search')?.focus(); });
   document.querySelectorAll('[data-c-filter]').forEach((el) => {
     el.onclick = () => { state.coursesFilter = el.dataset.cFilter; render(); };
   });
@@ -1404,12 +1495,18 @@ function bindMainEvents() {
 
   document.getElementById('r-search')?.addEventListener('input', (e) => { state.readingQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('r-search'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
   document.getElementById('btn-go-libs')?.addEventListener('click', () => { state.tab = 'libraries'; render(); });
-  document.getElementById('lib-search')?.addEventListener('input', (e) => { state.libQuery = e.target.value; render(); });
+  document.getElementById('lib-search')?.addEventListener('input', (e) => { state.libQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('lib-search'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} } });
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
     el.onclick = () => { if (el.dataset.seeKind === 'comic') { state.tab = 'reading'; } else { state.kindFilter = el.dataset.seeKind; state.tab = 'courses'; } render(); };
   });
   document.querySelectorAll('[data-kind-filter]').forEach((el) => {
-    el.onclick = () => { state.kindFilter = el.dataset.kindFilter; render(); };
+    el.onclick = () => {
+      state.kindFilter = el.dataset.kindFilter;
+      // "Tudo" sem busca nem filtro volta ao modo streaming
+      if (state.kindFilter === 'all' && !state.coursesQuery && state.coursesFilter === 'all') state.cSearchOpen = false;
+      window.scrollTo(0, 0);
+      render();
+    };
   });
   document.querySelectorAll('[data-kind-id]').forEach((el) => {
     el.onchange = async () => {
@@ -1598,7 +1695,7 @@ function goBack() {
   const q = (s) => document.querySelector(s);
   if (closeSheet()) return true;
   const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
-  if (press('#p-back') || press('#cr-close') || press('#cr-back')) return true;
+  if (press('#p-back') || press('#cr-close') || press('#cr-series-back') || press('#cr-back')) return true;
   if (state.onboard > 0 && press('#ob-back')) return true;
   if (q('#l-btn') && state.loginStep === 1) { state.loginStep = 0; state.loginErr = ''; renderLogin(); return true; } // login: chaves → conta
   if (q('#l-btn') && state.loginStep >= 2 && !state.loginBusy) return true; // já pedindo telefone/código: não sai do app por engano

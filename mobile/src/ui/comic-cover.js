@@ -128,6 +128,9 @@ async function pump() {
   } finally { running = false; }
 }
 
+// Só o que já está guardado (sem baixar nada): para a biblioteca e a tela Início.
+export function peekCover(key) { return readStored(key); }
+
 // Devolve a URL da capa (ou null). `peek` só olha o que já existe, sem baixar nada.
 export async function getCover(job, { peek = false } = {}) {
   if (job.format === 'epub') return null;

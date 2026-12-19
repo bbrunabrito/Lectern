@@ -719,3 +719,21 @@ ok('zip por trechos: índice lido só do fim do arquivo (comentário, arquivo pe
   // não é ZIP
   assert.throws(() => parseCentralDirectory(new Uint8Array(1000), 1000), /NOT_ZIP/);
 });
+
+ok('quadrinhos: agrupa edições pela série a partir do nome do arquivo', async () => {
+  const { parseSeries, groupSeries } = await import('../mobile/src/ui/series.js');
+  const d = parseSeries('Dominó - Prodígios (2019) (Completa) (#05 ed).cbr');
+  assert.strictEqual(d.name, 'Dominó - Prodígios (2019)');
+  assert.strictEqual(d.num, null); // "Completa": o arquivo é a série inteira
+  const e = parseSeries('Dominó - Prodígios (2019) (#03 ed).cbr');
+  assert.strictEqual(e.key, d.key);
+  assert.strictEqual(e.num, 3);
+  assert.strictEqual(parseSeries('O Que Aconteceria Se Magia (2018) (MdHQ-Renegados).cbr').name, 'O Que Aconteceria Se Magia (2018)');
+  assert.strictEqual(parseSeries('Saga_Vol. 2.cbz').num, 2);
+  assert.strictEqual(parseSeries('Turma da Monica nº 12.pdf').name, 'Turma da Monica');
+  const g = groupSeries([
+    { title: 'Batman #2.cbz' }, { title: 'Matteo Ricci Na Cidade Proibida.cbr' }, { title: 'BATMAN #1.cbz' }, { title: 'Batman #10.cbz' },
+  ]);
+  assert.deepStrictEqual(g.map((x) => x.items.length), [3, 1]);
+  assert.deepStrictEqual(g[0].items.map((x) => x.num), [1, 2, 10]);
+});
