@@ -23,6 +23,11 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Celular (Android)
 
+### 3.0.1 — 2026-12-19
+- Verificar atualização volta a funcionar: a consulta de versão era bloqueada e o app dizia "versão mais recente" mesmo com versão nova (corrigido também no servidor, então quem está na 2.9 já enxerga as novas).
+- O aviso de nova versão some assim que você atualiza, em vez de ficar até 6 horas na tela.
+- Quando não dá para consultar, "Verificar atualização" avisa o erro em vez de dizer que está em dia.
+
 ### 3.0 — 2026-12-19
 - Visual novo em todo o app, com a fonte Urbanist e o fundo Aurora.
 - Início em tela cheia: o que você estava vendo aparece grande no topo, com a capa ao fundo, o pôster ao lado e o botão "Continuar". Menos blocos e mais respiro; a busca virou um ícone.

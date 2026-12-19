@@ -1,13 +1,13 @@
 {
-  "versionCode": 12,
-  "versionName": "3.0",
+  "versionCode": 13,
+  "versionName": "3.0.1",
   "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Visual novo: Início em tela cheia com o que você estava vendo, cards com título na capa, barra lateral mais leve no tablet, Conta e Bibliotecas reorganizadas e abertura sem tela branca.",
+  "notes": "Correções na atualização: o aviso de nova versão volta a aparecer, some depois de atualizar e mostra o erro quando não dá para consultar. Na 3.0 veio o visual novo.",
   "desktop": {
     "version": "1.1.0",
     "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.1.0",
     "notes": "Tema claro e escuro, login e conta renovados, miniatura do vídeo e transmissão para a TV."
   },
   "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
-  "sha256": "5e2e31f02eebe5929b286a3431cadb7bc93738fa4e602eac0a4875792437c968"
+  "sha256": "3b1eb26d8a23e8f86f21c55a14932781a3e75941bb1fdaca10b8af98ce02ca1c"
 }
