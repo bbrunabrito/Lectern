@@ -27,6 +27,12 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Celular (Android)
 
+### 3.3.0 — 2026-12-20
+- **Baixar para ver depois:** botão de baixar em cada episódio, vídeo, aula e faixa de áudio, e **Baixar todos** na página da série. Os baixados abrem na hora e tocam sem internet. Filtro **Baixados** na lista.
+- Downloads em segundo plano (notificação com progresso), retomam de onde pararam e só usam dados móveis se você permitir (opção **Baixar só no Wi-Fi**).
+- **Armazenamento** nos Ajustes: espaço usado por downloads, quadrinhos, notícias, fotos e listas, espaço livre no aparelho, limite do cache e limpeza por tipo.
+- Notícias, fotos e listas do Explorar ficam salvas no aparelho: aparecem na hora e funcionam offline.
+
 ### 3.2.0 — 2026-12-20
 - **Áudio com a tela apagada:** o áudio continua tocando com a tela desligada ou em outro app (serviço em primeiro plano com notificação). Pede permissão de notificação na primeira vez.
 - **Fotos:** zoom com dois dedos, arrastar a foto ampliada, toque duplo para ampliar e botões para **salvar na galeria** (Imagens/Lectern) e **compartilhar**.

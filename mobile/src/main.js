@@ -9,10 +9,12 @@ async function boot() {
   const { tg, store } = createMobileApi();
   attachCellularGuard(store);
   await store.ready;
+  // Na versão web (iPhone/navegador) pede para o sistema não apagar os dados do app (sessão do Telegram, progresso).
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
 
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js');
       await navigator.serviceWorker.ready;
       attachMediaBridge(tg);
     } catch (err) {

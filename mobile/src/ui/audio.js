@@ -7,6 +7,9 @@ const readPos = () => { try { return JSON.parse(localStorage.getItem(POS) || '{}
 const keyOf = (n) => n.courseId + ':' + n.id;
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { loadPaged } from './feed-store.js';
+import { dlUrl, dlGet, dlSupported, dlButton } from './downloads.js';
+import { SW_BASE } from '../adapters/swbase.js';
 // Serviço do Android que segura o app vivo com a tela apagada (só no celular).
 const Keep = Capacitor.getPlatform() === 'android' ? registerPlugin('AudioKeep') : null;
 const keepOn = () => { try { Keep && Keep.start({ title: (audioNow() || {}).title || '' }); } catch {} };
@@ -14,7 +17,7 @@ const keepOff = () => { try { Keep && Keep.stop(); } catch {} };
 
 const au = new Audio();
 au.preload = 'metadata';
-const p = { base: '/sw-video', queue: [], i: -1, speed: Number(localStorage.getItem('lectern.auSpeed')) || 1, lang: 'pt', t: (k) => k, listeners: new Set() };
+const p = { base: SW_BASE, queue: [], i: -1, speed: Number(localStorage.getItem('lectern.auSpeed')) || 1, lang: 'pt', t: (k) => k, listeners: new Set() };
 let bar = null;
 let lastSave = 0;
 
@@ -60,7 +63,7 @@ export function audioPlay(queue, index, opts = {}) {
   p.queue = queue; p.i = index;
   const n = audioNow(); if (!n) return;
   savePos(true);
-  au.src = `${p.base}/tg/${encodeURIComponent(n.courseId)}/${n.id}`;
+  au.src = dlUrl(n.courseId, n.id) || `${p.base}/tg/${encodeURIComponent(n.courseId)}/${n.id}`;
   au.playbackRate = p.speed;
   const from = audioSavedPos(n);
   au.onloadedmetadata = () => { if (from > 5 && from < au.duration - 8) au.currentTime = from; au.playbackRate = p.speed; };
@@ -133,28 +136,8 @@ export const audioList = L;
 const chsOf = (courses) => courses.filter((c) => c.kind === 'audio' && !c.hidden).slice(0, 6);
 const visible = (chs) => { const names = new Map(chs.map((c) => [c.id, c.title])); return L.items.filter((n) => names.has(n.courseId) && (!L.filter || n.courseId === L.filter)).map((n) => ({ ...n, channel: names.get(n.courseId) })).sort((a, b) => b.date - a.date || b.id - a.id); };
 
-export async function audioLoad({ api, courses, more = false, force = false, onChange }) {
-  const chs = chsOf(courses);
-  const key = chs.map((c) => c.id).join(',');
-  if (!chs.length || L.loading || L.more) return;
-  if (!more && !force && key === L.key && L.items.length && Date.now() - L.at < FRESH) return;
-  if (L.key !== key) { L.items = []; L.cursors = {}; L.done = {}; L.key = key; L.filter = ''; }
-  if (!more) { L.items = []; L.cursors = {}; L.done = {}; }
-  L.loading = !more; L.more = more; L.error = '';
-  onChange();
-  let okAny = false, lastErr = '';
-  await Promise.all(chs.map(async (c) => {
-    if (more && L.done[c.id]) return;
-    try {
-      const r = await api.getAudioPage(c.id, { limit: 40, offsetId: more ? L.cursors[c.id] || 0 : 0 });
-      okAny = true; L.cursors[c.id] = r.nextOffset; L.done[c.id] = !!r.done;
-      const have = new Set(L.items.map(keyOf));
-      for (const n of r.items) if (!have.has(keyOf(n))) L.items.push(n);
-    } catch (e) { lastErr = String((e && e.message) || e); }
-  }));
-  L.loading = false; L.more = false; L.at = Date.now();
-  if (!okAny) L.error = lastErr || 'erro';
-  onChange();
+export function audioLoad({ api, courses, more = false, force = false, onChange }) {
+  return loadPaged(L, 'audio', { chs: chsOf(courses), page: (id, offsetId) => api.getAudioPage(id, { limit: 40, offsetId }), more, force, onChange, fresh: FRESH });
 }
 
 export function audioHtml({ courses, t, topbar }) {
@@ -173,10 +156,12 @@ export function audioHtml({ courses, t, topbar }) {
       <div class="au-list">${list.map((n, i) => {
         const on = now && keyOf(now) === keyOf(n);
         const saved = audioSavedPos(n);
-        return `<button class="au-row-item${on ? ' on' : ''}" data-aui="${i}">
+        const got = dlGet(n.courseId, n.id);
+        return `<div class="au-row-item${on ? ' on' : ''}" data-aui="${i}" role="button" tabindex="0">
           <span class="au-ico">${on && audioPlaying() ? ic.pause : ic.play}</span>
-          <span class="au-tx"><b>${esc(n.title)}</b><small>${esc([n.artist || n.channel, n.duration ? fmt(n.duration) : '', saved > 5 ? t('m.au.resume', { t: fmt(saved) }) : ''].filter(Boolean).join(' · '))}</small></span>
-        </button>`;
+          <span class="au-tx"><b>${esc(n.title)}</b><small>${esc([n.artist || n.channel, n.duration ? fmt(n.duration) : '', saved > 5 ? t('m.au.resume', { t: fmt(saved) }) : '', got && got.st === 'done' ? t('m.dl.offline') : ''].filter(Boolean).join(' · '))}</small></span>
+          ${dlSupported() ? dlButton({ cid: n.courseId, id: n.id, kind: 'audio', title: n.title, course: n.channel, size: n.size }) : ''}
+        </div>`;
       }).join('')}</div>
       ${more ? `<button class="m-btn secondary nw-more" id="au-more" ${L.more ? 'disabled' : ''}>${esc(L.more ? t('m.login.connecting') : t('m.news.more'))}</button>` : ''}
     </div>`;
@@ -195,6 +180,8 @@ export function audioBind(root, { courses, t, lang, onChange, onAction }) {
       const i = Number(el.dataset.aui);
       const n = list[i], now = audioNow();
       if (now && n && keyOf(now) === keyOf(n)) audioToggle(); else audioPlay(list, i, { lang, t });
+    };
+    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
     };
   });
 }

@@ -23,3 +23,6 @@ dist/
 
 # configuração local do agente (caminhos da máquina)
 .claude/
+
+# versão web (PWA) gerada por `npm run build:pwa` em mobile/
+hosting/app/

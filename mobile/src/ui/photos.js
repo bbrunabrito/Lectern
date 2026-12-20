@@ -3,6 +3,8 @@
 import { onWifi } from './comic-cover.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { icons } from './icons.js';
+import { mcImage } from './media-cache.js';
+import { loadPaged } from './feed-store.js';
 
 const Photo = Capacitor.getPlatform() === 'android' ? registerPlugin('Photo') : null;
 const zoom = { key: '', s: 1, x: 0, y: 0 }; // zoom/posição da foto aberta (pinça e arrastar)
@@ -23,7 +25,6 @@ const bigs = new Map(); // "canal:id" -> blob URL (tamanho grande), do mais anti
 const busy = new Set();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const keyOf = (n) => n.courseId + ':' + n.id;
-const toUrl = (buf) => URL.createObjectURL(new Blob([buf instanceof Uint8Array ? buf : new Uint8Array(buf)], { type: 'image/jpeg' }));
 
 export const photosState = g;
 export const photosViewerOpen = () => g.view >= 0;
@@ -35,30 +36,8 @@ const listOf = (chs) => {
   return g.items.filter((n) => ids.has(n.courseId) && (!g.filter || n.courseId === g.filter)).sort((a, b) => b.date - a.date || b.id - a.id);
 };
 
-export async function photosLoad({ api, courses, more = false, force = false, onChange }) {
-  const chs = channelsOf(courses);
-  const key = chs.map((c) => c.id).join(',');
-  if (!chs.length || g.loading || g.more) return;
-  if (!more && !force && key === g.key && g.items.length && Date.now() - g.at < FRESH) return;
-  if (g.key !== key) { g.items = []; g.cursors = {}; g.done = {}; g.key = key; g.filter = ''; }
-  if (!more) { g.items = []; g.cursors = {}; g.done = {}; }
-  g.loading = !more; g.more = more; g.error = '';
-  onChange();
-  let okAny = false, lastErr = '';
-  await Promise.all(chs.map(async (c) => {
-    if (more && g.done[c.id]) return;
-    try {
-      const r = await api.getPhotosPage(c.id, { limit: PAGE, offsetId: more ? g.cursors[c.id] || 0 : 0 });
-      okAny = true;
-      g.cursors[c.id] = r.nextOffset;
-      g.done[c.id] = !!r.done;
-      const have = new Set(g.items.map(keyOf));
-      for (const n of r.items) if (!have.has(keyOf(n))) g.items.push(n);
-    } catch (e) { lastErr = String((e && e.message) || e); }
-  }));
-  g.loading = false; g.more = false; g.at = Date.now();
-  if (!okAny) g.error = lastErr || 'erro';
-  onChange();
+export function photosLoad({ api, courses, more = false, force = false, onChange }) {
+  return loadPaged(g, 'photos', { chs: channelsOf(courses), page: (id, offsetId) => api.getPhotosPage(id, { limit: PAGE, offsetId }), more, force, onChange, fresh: FRESH });
 }
 
 export function photosHtml({ courses, t, topbar }) {
@@ -91,26 +70,32 @@ function viewer(list, t) {
   </div>`;
 }
 
-async function loadThumb(api, el, onDone) {
+// Cópia guardada primeiro (vale fora do Wi-Fi); a rede só com `net`. false = sem cópia e sem rede.
+async function loadThumb(api, el, net, onDone) {
   const key = el.dataset.cid + ':' + el.dataset.mid;
-  if (thumbs.has(key) || busy.has(key)) return;
+  if (thumbs.has(key) || busy.has(key)) return true;
   busy.add(key);
+  let got = true;
   try {
-    const buf = await api.getPhotoBytes(el.dataset.cid, Number(el.dataset.mid), false);
-    thumbs.set(key, toUrl(buf));
-    if (!el.querySelector('img')) el.innerHTML = `<img src="${thumbs.get(key)}" alt="">`;
-    onDone && onDone(key);
+    const u = await mcImage('photos', key, () => api.getPhotoBytes(el.dataset.cid, Number(el.dataset.mid), false), net);
+    if (u) {
+      thumbs.set(key, u);
+      if (!el.querySelector('img')) el.innerHTML = `<img src="${u}" alt="">`;
+      onDone && onDone(key);
+    } else got = false;
   } catch { el.classList.add('fail'); }
   busy.delete(key);
+  return got;
 }
 
+// A foto grande abre por toque do usuário: pode usar a rede; fica guardada para abrir na hora da próxima vez.
 async function loadBig(api, n, onDone) {
   const key = keyOf(n);
   if (bigs.has(key) || busy.has('L' + key)) return;
   busy.add('L' + key);
   try {
-    const buf = await api.getPhotoBytes(n.courseId, n.id, true);
-    bigs.set(key, toUrl(buf));
+    const u = await mcImage('photos', 'L' + key, () => api.getPhotoBytes(n.courseId, n.id, true), true);
+    bigs.set(key, u);
     while (bigs.size > MAX_BIG) { const [k, u] = bigs.entries().next().value; bigs.delete(k); URL.revokeObjectURL(u); }
     onDone && onDone(key);
   } catch { /* fica a miniatura */ }
@@ -127,13 +112,12 @@ export function photosBind(root, { api, courses, onChange, onAction }) {
     entries.forEach(async (e) => {
       if (!e.isIntersecting) return;
       io.unobserve(e.target);
-      if (g.allowData || (await onWifi())) loadThumb(api, e.target);
-      else { if (wifiBox) wifiBox.hidden = false; e.target.dataset.wait = '1'; }
+      if (!(await loadThumb(api, e.target, g.allowData || (await onWifi())))) { if (wifiBox) wifiBox.hidden = false; e.target.dataset.wait = '1'; }
     });
   }, { rootMargin: '300px' });
   root.querySelectorAll('.ph-cell').forEach((el) => { if (!el.querySelector('img')) io.observe(el); });
   const byId = (id, fn) => { const el = root.querySelector('#' + id); if (el) el.onclick = fn; };
-  byId('ph-allow', () => { g.allowData = true; if (wifiBox) wifiBox.hidden = true; root.querySelectorAll('.ph-cell[data-wait]').forEach((el) => { delete el.dataset.wait; loadThumb(api, el); }); });
+  byId('ph-allow', () => { g.allowData = true; if (wifiBox) wifiBox.hidden = true; root.querySelectorAll('.ph-cell[data-wait]').forEach((el) => { delete el.dataset.wait; loadThumb(api, el, true); }); });
   byId('ph-more', () => onAction('more'));
   byId('ph-refresh', () => onAction('refresh'));
   byId('ph-retry', () => onAction('refresh'));

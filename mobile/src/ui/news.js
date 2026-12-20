@@ -1,6 +1,8 @@
 // Feed de notícias: junta as postagens dos canais marcados como "Notícias" numa lista só, da mais nova para a mais antiga.
 // Texto é leve; a foto de cada notícia (miniatura do Telegram, ~20-60 KB) só carrega sozinha no Wi-Fi e só do que aparece na tela.
 import { onWifi } from './comic-cover.js';
+import { mcImage } from './media-cache.js';
+import { loadPaged } from './feed-store.js';
 
 const PAGE = 20; // notícias pedidas por canal a cada vez
 const MAX_CHANNELS = 8;
@@ -47,30 +49,8 @@ function merge(chs) {
   });
 }
 
-export async function newsLoad({ api, courses, more = false, force = false, onChange }) {
-  const chs = channelsOf(courses);
-  const key = chs.map((c) => c.id).join(',');
-  if (!chs.length || feed.loading) return;
-  if (!more && !force && key === feed.key && feed.items.length && Date.now() - feed.at < FRESH) return;
-  if (feed.key !== key) { feed.items = []; feed.cursors = {}; feed.done = {}; feed.key = key; feed.filter = ''; }
-  if (!more) { feed.items = []; feed.cursors = {}; feed.done = {}; }
-  feed.loading = !more; feed.more = more; feed.error = '';
-  onChange();
-  let okAny = false, lastErr = '';
-  await Promise.all(chs.map(async (c) => {
-    if (more && feed.done[c.id]) return;
-    try {
-      const r = await api.getFeedPage(c.id, { limit: PAGE, offsetId: more ? feed.cursors[c.id] || 0 : 0 });
-      okAny = true;
-      feed.cursors[c.id] = r.nextOffset;
-      feed.done[c.id] = !!r.done;
-      const have = new Set(feed.items.map((x) => x.courseId + ':' + x.id));
-      for (const n of r.items) if (!have.has(n.courseId + ':' + n.id)) feed.items.push(n);
-    } catch (e) { lastErr = String((e && e.message) || e); }
-  }));
-  feed.loading = false; feed.more = false; feed.at = Date.now();
-  if (!okAny) feed.error = lastErr || 'erro';
-  onChange();
+export function newsLoad({ api, courses, more = false, force = false, onChange }) {
+  return loadPaged(feed, 'news', { chs: channelsOf(courses), page: (id, offsetId) => api.getFeedPage(id, { limit: PAGE, offsetId }), more, force, onChange, fresh: FRESH });
 }
 
 // Manchetes mais novas, para o Início (só o que já foi carregado).
@@ -134,18 +114,20 @@ export function newsHtml({ courses, lang, t, topbar }) {
     ${open ? sheet(open, names.get(open.courseId) || '', lang, t) : ''}`;
 }
 
-async function loadPhoto(api, el, onDone) {
+// Olha primeiro o que já está guardado no aparelho (vale fora do Wi-Fi); a rede só com `net`.
+// Devolve false quando não há cópia guardada e a rede não foi liberada.
+async function loadPhoto(api, el, onDone, net) {
   const key = el.dataset.cid + ':' + el.dataset.mid;
-  if (photos.has(key) || photoBusy.has(key)) return;
+  if (photos.has(key) || photoBusy.has(key)) return true;
   photoBusy.add(key);
-  el.classList.add('busy');
+  if (net) el.classList.add('busy');
+  let got = true;
   try {
-    const buf = await api.getFeedPhoto(el.dataset.cid, Number(el.dataset.mid));
-    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-    photos.set(key, URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' })));
-    onDone(key);
+    const u = await mcImage('news', key, () => api.getFeedPhoto(el.dataset.cid, Number(el.dataset.mid)), net);
+    if (u) { photos.set(key, u); onDone(key); } else got = false;
   } catch { el.classList.remove('busy'); el.classList.add('fail'); }
   photoBusy.delete(key);
+  return got;
 }
 
 let io = null;
@@ -161,14 +143,13 @@ export function newsBind(root, { api, onChange, onOpen }) {
     entries.forEach(async (e) => {
       if (!e.isIntersecting) return;
       io.unobserve(e.target);
-      if (await onWifi()) loadPhoto(api, e.target, paint);
-      else e.target.classList.add('tap'); // sem Wi-Fi: toque para carregar
+      if (!(await loadPhoto(api, e.target, paint, await onWifi()))) e.target.classList.add('tap'); // sem Wi-Fi e sem cópia: toque para carregar
     });
   }, { rootMargin: '200px' });
   root.querySelectorAll('.nw-ph').forEach((el) => {
     if (el.querySelector('img')) return;
     io.observe(el);
-    el.addEventListener('click', (ev) => { if (el.classList.contains('tap')) { ev.stopPropagation(); el.classList.remove('tap'); loadPhoto(api, el, paint); } }, true);
+    el.addEventListener('click', (ev) => { if (el.classList.contains('tap')) { ev.stopPropagation(); el.classList.remove('tap'); loadPhoto(api, el, paint, true); } }, true);
   });
   root.querySelectorAll('[data-news]').forEach((el) => { el.onclick = () => { feed.open = el.dataset.news; markRead(feed.open); onOpen(); }; el.onkeydown = (e) => { if (e.key === 'Enter') el.click(); }; });
   root.querySelectorAll('[data-nwf]').forEach((el) => { el.onclick = () => { feed.filter = el.dataset.nwf; onChange(); }; });

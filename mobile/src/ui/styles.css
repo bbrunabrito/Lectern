@@ -1318,3 +1318,23 @@ body.au-on .m-app { padding-bottom: calc(64px + var(--safe-bottom) + 84px); }
 .ph-toast { position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 90px); transform: translateX(-50%); z-index: 300; background: rgba(30,32,48,.96); color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 14px; box-shadow: 0 8px 30px #0008; max-width: 88vw; text-align: center; }
 .nw-card.read { opacity: .62; }
 .nw-card:not(.read) .nw-meta b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent, #7b83ff); margin-right: 6px; vertical-align: 1px; }
+
+/* Downloads (vídeo e áudio para ver sem internet) */
+.m-dl-btn { flex: none; width: 36px; height: 36px; display: inline-grid; place-items: center; background: transparent; border: 0; box-shadow: none; color: var(--text-2); opacity: .8; padding: 0; }
+.m-dl-btn.run, .m-dl-btn.queued { color: var(--accent); opacity: 1; }
+.m-dl-btn.done { color: var(--accent); opacity: 1; }
+.m-dl-btn.wait { color: var(--text-2); opacity: 1; }
+.m-dl-btn.err { color: #e5484d; opacity: 1; }
+.au-row-item .m-dl-btn { margin-left: auto; }
+.au-row-item .au-tx { min-width: 0; flex: 1; }
+.m-dl-all { display: inline-flex; align-items: center; gap: 6px; }
+.m-dl-all svg { width: 16px; height: 16px; }
+.m-dl-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.m-dl-row > div { flex: 1; min-width: 0; }
+.m-dl-row b { display: block; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-dl-row small { color: var(--text-2); font-size: 12px; }
+.m-dl-bar { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 20%, transparent); margin-top: 6px; overflow: hidden; }
+.m-dl-bar i { display: block; height: 100%; background: var(--accent); }
+.m-dl-head { font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 2px; }
+.m-store-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--text-2) 18%, transparent); margin: 4px 0 2px; }
+.m-store-bar i { display: block; height: 100%; }

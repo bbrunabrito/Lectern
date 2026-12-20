@@ -1009,6 +1009,21 @@ class TelegramService extends Emitter {
     for (let i = first; i <= Math.min(last, first + count - 1); i++) this._chunk(courseId, msgId, i, true).catch(() => {});
   }
 
+  // Download do arquivo inteiro (para guardar no aparelho): entrega os pedaços em ordem a partir de `fromChunk`,
+  // com baixa prioridade (o player que estiver tocando passa na frente) e sem ocupar o cache em memória do streaming.
+  // Cada item: { i, buf, size, chunk } — `chunk` é o tamanho de cada pedaço, para retomar do ponto certo.
+  async *downloadChunks(courseId, msgId, fromChunk = 0, ahead = AHEAD) {
+    const { size } = await this.getMediaInfo(courseId, msgId);
+    const last = Math.max(0, Math.floor((size - 1) / REQ));
+    for (let i = fromChunk; i <= last; i++) {
+      for (let j = i + 1; j <= Math.min(last, i + ahead); j++) this._chunk(courseId, msgId, j, true).catch(() => {});
+      const buf = await this._chunk(courseId, msgId, i, true);
+      const key = `${courseId}:${msgId}:${i}`;
+      if (this._chunks.get(key) === buf) { this._chunks.delete(key); this._chunkBytes -= buf.length; }
+      yield { i, buf, size, chunk: REQ };
+    }
+  }
+
   async prefetch(courseId, msgId) {
     const { size } = await this.getMediaInfo(courseId, msgId);
     const lastChunk = Math.max(0, Math.floor((size - 1) / REQ));

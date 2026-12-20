@@ -1,3 +1,4 @@
+import { SW_BASE } from '../adapters/swbase.js';
 import { mt } from './i18n-mobile.js';
 import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
@@ -7,6 +8,9 @@ import { photosHtml, photosBind, photosLoad, photosViewerClose, photosViewerOpen
 import { audioHtml, audioBind, audioLoad, audioSetup, audioPause, audioOnChange } from './audio.js';
 import { checkUpdate, currentVersion, canUpdateInApp, installUpdate, continueInstall, openInstallSettings } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
+import { mcSize, mcCount, mcClear, mcLimitMb, mcSetLimitMb, LIMITS } from './media-cache.js';
+import { feedSavedSize, feedClearSaved } from './feed-store.js';
+import { dlInit, dlUiSetup, dlButton, dlRequest, dlGet, dlSupported, dlUrl, dlAll, dlRemove, dlRetry, dlDoneSize, dlBusy, dlSpace, dlWifiOnly, dlSetWifiOnly, dlOnChange } from './downloads.js';
 import { getCoverMode, setCoverMode, coverCount, coverClear, peekCover } from './comic-cover.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { App as CapApp } from '@capacitor/app';
@@ -31,7 +35,7 @@ const root = document.getElementById('app');
 const state = {
   hasTmdb: false,
   lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' },
-  base: '/sw-video',
+  base: SW_BASE,
   lang: 'pt',
   settings: {},
   sync: {},
@@ -105,7 +109,7 @@ function avatarUrl(courseId, big = true) {
 
 async function loadData() {
   const [st, prog] = await Promise.all([api.state(), api.getProgress()]);
-  state.base = st.base || '/sw-video';
+  state.base = st.base || SW_BASE;
   state.hasTmdb = api.hasTmdb ? await api.hasTmdb() : false;
   state.favs = api.getFavorites ? await api.getFavorites() : {};
   state.favLessons = api.getFavoriteLessons ? await api.getFavoriteLessons() : [];
@@ -130,13 +134,17 @@ async function loadData() {
     console.warn('listCourses failed:', err);
     state.courses = [];
   }
+  dlInit(api); // retoma downloads pendentes (só na primeira vez)
 }
 
 async function boot() {
   const st = await api.state();
-  audioSetup({ base: st.base || '/sw-video', lang: (st.settings && st.settings.lang) || 'pt', t });
+  audioSetup({ base: st.base || SW_BASE, lang: (st.settings && st.settings.lang) || 'pt', t });
   audioOnChange(() => { if (state.tab === 'news' && curSeg() === 'audio') exploreRefresh(); });
-  state.base = st.base || '/sw-video';
+  dlUiSetup(t);
+  let dlPaintT = null; // Armazenamento aberto: acompanha o progresso dos downloads
+  dlOnChange(() => { if (dlPaintT) return; dlPaintT = setTimeout(() => { dlPaintT = null; if (document.getElementById('store-group')) storageClear(''); }, 1000); });
+  state.base = st.base || SW_BASE;
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
 
@@ -875,6 +883,84 @@ function cacheListHtml() {
   }).join('');
 }
 
+// Armazenamento: quanto o Lectern guarda no aparelho, por tipo, com limpar e o limite do cache automático.
+function storageHtml() {
+  const dls = dlAll();
+  const dlDone = dls.filter((e) => e.st === 'done').length;
+  const rows = [
+    ...(dlSupported() ? [['downloads', t('m.store.downloads'), dlDoneSize(), t('m.store.downloadsHint', { n: dlDone })]] : []),
+    ['comics', t('m.store.comics'), cacheSize(), t('m.store.comicsHint')],
+    ['news', t('m.store.news'), mcSize('news'), t('m.store.newsHint', { n: mcCount('news') })],
+    ['photos', t('m.store.photos'), mcSize('photos'), t('m.store.photosHint', { n: mcCount('photos') })],
+    ['lists', t('m.store.lists'), feedSavedSize(), t('m.store.listsHint')],
+  ];
+  const total = rows.reduce((s, r) => s + r[2], 0);
+  const lim = mcLimitMb();
+  const autoUsed = mcSize('news') + mcSize('photos');
+  const pct = Math.min(100, Math.round(autoUsed / (lim * 1024 * 1024) * 100));
+  const COLORS = { downloads: 'var(--accent)', comics: '#e8a33d', news: '#3fb6c9', photos: '#5bbf7a', lists: '#9a7be0' };
+  const sw = (on) => `<button class="m-switch ${on ? 'on' : ''}" id="dl-wifi" role="switch" aria-checked="${on ? 'true' : 'false'}"></button>`;
+  return `
+    ${settingRow(t('m.store.total', { size: fmtBytes(total) }), `${t('m.store.totalHint')}${dlSupported() ? ` <span id="store-free"></span>` : ''}`, `<button id="btn-store-all" class="m-btn secondary sm" ${total ? '' : 'disabled'}>${t('m.store.clearAll')}</button>`)}
+    ${total ? `<div class="acc-pad"><div class="m-store-bar">${rows.filter((r) => r[2]).map(([k, , size]) => `<i style="width:${Math.max(1, size / total * 100).toFixed(1)}%;background:${COLORS[k]}"></i>`).join('')}</div></div>` : ''}
+    ${rows.map(([k, label, size, hint]) => settingRow(`<span style="color:${COLORS[k]}">●</span> ${esc(label)} · <b>${fmtBytes(size)}</b>`, esc(hint), `<button class="m-link" data-store-clear="${k}" ${size ? '' : 'disabled'}>${t('m.cache.clearOne')}</button>`)).join('')}
+    ${dlSupported() ? settingRow(t('m.dl.wifiOnly'), t('m.dl.wifiOnlyHint'), sw(dlWifiOnly())) : ''}
+    ${dls.length ? `<div class="acc-pad" id="dl-list">${downloadsListHtml(dls)}</div>` : ''}
+    ${cacheSize() ? `<div class="acc-pad"><div class="m-dl-head">${t('m.store.comics')}</div></div><div id="cache-list" class="acc-list">${cacheListHtml()}</div>` : ''}
+    ${settingRow(t('m.store.limit'), t('m.store.limitHint', { used: fmtBytes(autoUsed), pct }), `<div class="m-seg m-seg-inline" role="group">${LIMITS.map((mb) => `<button class="${lim === mb ? 'active' : ''}" data-store-limit="${mb}">${mb >= 1024 ? mb / 1024 + ' GB' : mb + ' MB'}</button>`).join('')}</div>`)}`;
+}
+
+// Baixados: em andamento primeiro, depois agrupados por canal, com apagar um a um e "apagar já assistidos".
+function downloadsListHtml(dls) {
+  const busy = dls.filter((e) => e.st !== 'done').sort((a, b) => a.at - b.at);
+  const done = dls.filter((e) => e.st === 'done');
+  const watched = done.filter((e) => e.kind === 'video' && state.progress[e.cid] && state.progress[e.cid][e.id] && state.progress[e.cid][e.id].done);
+  const stTxt = (e) => {
+    const pct = e.size ? Math.floor((e.got || 0) / e.size * 100) : 0;
+    if (e.st === 'run') return t('m.dl.running', { pct }) + (e.size ? ` · ${fmtBytes(e.got || 0)} / ${fmtBytes(e.size)}` : '');
+    if (e.st === 'wait') return t('m.dl.waitWifi');
+    if (e.st === 'err') return t('m.dl.error') + (e.err === 'space' ? ' · ' + t('m.dl.noSpace') : e.err ? ' · ' + e.err : '');
+    return t('m.dl.queued');
+  };
+  const row = (e, sub, bar) => `<div class="m-dl-row"><div><b>${esc(e.title || '#' + e.id)}</b><small>${sub}</small>${bar ? `<div class="m-dl-bar"><i style="width:${e.size ? Math.floor((e.got || 0) / e.size * 100) : 0}%"></i></div>` : ''}</div>${e.st === 'err' ? `<button class="m-link" data-dl-retry="${esc(e.cid + ':' + e.id)}">${t('m.player.retry')}</button>` : ''}<button class="m-link" data-dl-del="${esc(e.cid + ':' + e.id)}">${e.st === 'done' ? t('m.dl.delete') : t('m.dl.cancel')}</button></div>`;
+  const groups = new Map();
+  done.sort((a, b) => b.at - a.at).forEach((e) => { const g = e.course || '—'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(e); });
+  return `
+    ${busy.length ? `<div class="m-dl-head">${t('m.dl.inProgress', { n: busy.length })}</div>${busy.map((e) => row(e, esc(stTxt(e)), e.st === 'run' || e.got)).join('')}` : ''}
+    ${[...groups].map(([g, list]) => `<div class="m-dl-head">${esc(g)} · ${fmtBytes(list.reduce((s, e) => s + (e.size || 0), 0))}</div>${list.map((e) => row(e, `${fmtBytes(e.size || 0)}${e.kind === 'audio' ? ' · ' + t('m.dl.audio') : ''}`, false)).join('')}`).join('')}
+    ${watched.length ? `<button class="m-btn secondary sm" id="dl-del-watched" style="margin-top:10px">${t('m.dl.delWatched', { n: watched.length, size: fmtBytes(watched.reduce((s, e) => s + (e.size || 0), 0)) })}</button>` : ''}`;
+}
+
+async function storageClear(kind) {
+  if (kind === 'downloads' || kind === 'all') await dlRemove(dlAll().map((e) => e.cid + ':' + e.id));
+  if (kind === 'comics' || kind === 'all') await cacheClear();
+  if (kind === 'news' || kind === 'all') await mcClear('news');
+  if (kind === 'photos' || kind === 'all') await mcClear('photos');
+  if (kind === 'lists' || kind === 'all') await feedClearSaved();
+  const g = document.getElementById('store-group');
+  if (g) { g.innerHTML = storageHtml(); bindStorage(); }
+}
+
+function bindStorage() {
+  document.querySelectorAll('[data-cache-course]').forEach((b) => b.addEventListener('click', async () => {
+    await cacheClearCourse(b.dataset.cacheCourse);
+    storageClear('');
+  }));
+  document.querySelectorAll('[data-store-clear]').forEach((b) => { b.onclick = () => { if (b.dataset.storeClear === 'downloads' && !confirm(t('m.dl.confirmAll'))) return; storageClear(b.dataset.storeClear); }; });
+  document.querySelectorAll('[data-dl-del]').forEach((b) => { b.onclick = async () => { await dlRemove(b.dataset.dlDel); storageClear(''); }; });
+  document.querySelectorAll('[data-dl-retry]').forEach((b) => { b.onclick = () => dlRetry(b.dataset.dlRetry); });
+  document.getElementById('dl-del-watched')?.addEventListener('click', async () => {
+    const keys = dlAll().filter((e) => e.st === 'done' && e.kind === 'video' && state.progress[e.cid] && state.progress[e.cid][e.id] && state.progress[e.cid][e.id].done).map((e) => e.cid + ':' + e.id);
+    if (keys.length && confirm(t('m.dl.confirmWatched', { n: keys.length }))) { await dlRemove(keys); storageClear(''); }
+  });
+  const wifi = document.getElementById('dl-wifi');
+  if (wifi) wifi.onclick = () => { dlSetWifiOnly(!dlWifiOnly()); storageClear(''); };
+  const free = document.getElementById('store-free');
+  if (free) dlSpace().then((s) => { if (s && s.free != null) free.textContent = t('m.store.free', { size: fmtBytes(s.free) }); });
+  document.getElementById('btn-store-all')?.addEventListener('click', () => { if (confirm(t('m.store.confirmAll'))) storageClear('all'); });
+  document.querySelectorAll('[data-store-limit]').forEach((b) => { b.onclick = async () => { await mcSetLimitMb(Number(b.dataset.storeLimit)); storageClear(''); }; });
+}
+
 function renderAccount() {
   const loggedSync = !!(state.sync && state.sync.email);
   const name = (state.me && state.me.name) || 'Telegram';
@@ -952,11 +1038,8 @@ function renderAccount() {
         <div class="acc-inline"><input id="tmdb-key" class="m-input" type="password" autocomplete="off" placeholder="${t('m.tmdb.placeholder')}"><button id="btn-tmdb-save" class="m-btn secondary sm">${t('m.tmdb.save')}</button></div>
       </div>
 
-      <div class="m-sec-label">${t('m.cache.title')}</div>
-      <div class="m-group">
-        ${settingRow('', `<span id="cache-info">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</span>`, `<button id="btn-cache-clear" class="m-btn secondary sm">${t('m.cache.clear')}</button>`)}
-        <div id="cache-list" class="acc-list">${cacheListHtml()}</div>
-      </div>
+      <div class="m-sec-label">${t('m.store.title')}</div>
+      <div class="m-group" id="store-group">${storageHtml()}</div>
 
       <div class="m-sec-label">${t('m.covers.title')}</div>
       <div class="m-group">
@@ -1086,7 +1169,8 @@ function renderCourseDetail() {
   if (state.lessonFav) visible = visible.filter((l) => isFav('l:' + c.id + ':' + l.id));
   const pmap = state.progress[c.id] || {};
   const lst = state.lessonStatus || '';
-  if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
+  if (lst === 'dl') visible = visible.filter((l) => dlGet(c.id, l.id));
+  else if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
   const f = state.lessonFilter;
   // gêneros do TMDB, sem repetir os que já aparecem como seções (abas) do canal
   const secNorm = new Set(sections.map(norm));
@@ -1105,6 +1189,7 @@ function renderCourseDetail() {
     visible.sort(by[f.sort] || by.new);
   }
   const total = visible.length;
+  state.dlAllList = visible; // "Baixar todos" vale para a lista filtrada inteira, não só a página mostrada
   visible = visible.slice(0, state.lessonsShown || 200);
   state._visible = isFilm && state.hasTmdb ? visible : [];
   const pct = coursePct(c.id);
@@ -1145,7 +1230,7 @@ function renderCourseDetail() {
           <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
           <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
         </div>
-        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen']].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${tk(c, k)}</button>`).join('')}</div>
+        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen'], ...(dlSupported() && (lst === 'dl' || state.lessons.some((l) => dlGet(c.id, l.id))) ? [['dl', 'm.lf.dl']] : [])].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${tk(c, k)}</button>`).join('')}${dlSupported() && visible.length > 1 ? `<button class="m-chip m-dl-all" id="btn-dl-all">${icons.download()} ${t('m.dl.all')}</button>` : ''}</div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -1184,6 +1269,7 @@ function renderCourseDetail() {
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
                   </div>
                 </div>
+                ${dlButton({ cid: c.id, id: l.id, kind: 'video', title: l.title, course: c.title, size: l.size })}
                 <button class="m-icon-btn m-info-btn" data-info-lesson="${l.id}" aria-label="${t('m.info.open')}">${icons.info()}</button>
                 ${favBtn('l:' + c.id + ':' + l.id)}
               </div>
@@ -1211,7 +1297,8 @@ function renderPlayer() {
   const c = state.activeCourse;
   const idx = state.lessons.findIndex((x) => x.id === l.id);
   const next = idx >= 0 && idx + 1 < state.lessons.length ? state.lessons[idx + 1] : null;
-  const src = `${state.base}/v/${encodeURIComponent(c.id)}/${encodeURIComponent(l.id)}`;
+  // Baixado: toca o arquivo do aparelho (abre na hora, sem internet); senão, o streaming do Telegram.
+  const src = dlUrl(c.id, l.id) || `${state.base}/v/${encodeURIComponent(c.id)}/${encodeURIComponent(l.id)}`;
 
   root.innerHTML = `
     <div class="m-player">
@@ -1840,20 +1927,7 @@ function bindMainEvents() {
     state.hasTmdb = await api.setTmdbKey(v);
     render();
   });
-  document.querySelectorAll('[data-cache-course]').forEach((b) => b.addEventListener('click', async () => {
-    await cacheClearCourse(b.dataset.cacheCourse);
-    const info = document.getElementById('cache-info');
-    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(cacheSize()) });
-    const list = document.getElementById('cache-list');
-    if (list) { list.innerHTML = cacheListHtml(); }
-    render();
-  }));
-  document.getElementById('btn-cache-clear')?.addEventListener('click', async () => {
-    await cacheClear();
-    const list = document.getElementById('cache-list'); if (list) list.innerHTML = '';
-    const info = document.getElementById('cache-info');
-    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
-  });
+  bindStorage();
   document.querySelectorAll('[data-cover-mode]').forEach((el) => { el.onclick = () => { setCoverMode(el.dataset.coverMode); render(); }; });
   document.getElementById('btn-covers-clear')?.addEventListener('click', async () => {
     await coverClear();
@@ -1902,6 +1976,14 @@ function bindCourseDetail() {
       state.activeSection = state.activeSection === el.dataset.section ? null : el.dataset.section;
       render();
     };
+  });
+  document.getElementById('btn-dl-all')?.addEventListener('click', () => {
+    const c = state.activeCourse;
+    const items = (state.dlAllList || []).filter((l) => { const e = dlGet(c.id, l.id); return !e || e.st === 'err'; })
+      .map((l) => ({ cid: c.id, id: l.id, kind: 'video', title: l.title, course: c.title, size: l.size }));
+    if (!items.length) { alert(t('m.dl.allHave')); return; }
+    const size = items.reduce((s, it) => s + (Number(it.size) || 0), 0);
+    if (confirm(t('m.dl.allAsk', { n: items.length, size: fmtBytes(size) }))) dlRequest(items);
   });
   document.querySelectorAll('[data-info-lesson]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); const l = state.lessons.find((x) => x.id === Number(el.dataset.infoLesson)); if (l) openInfo(state.activeCourse, l); };

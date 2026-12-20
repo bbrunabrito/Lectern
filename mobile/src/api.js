@@ -1,6 +1,7 @@
 import { TelegramService } from '../../core/telegram.js';
 import { SyncService } from '../../core/sync.js';
 import { MobileStorage } from './adapters/storage.js';
+import { SW_BASE } from './adapters/swbase.js';
 
 const DRIVE_UNAVAILABLE = () => Promise.reject(new Error('Google Drive indisponível no celular'));
 
@@ -15,7 +16,7 @@ export function createMobileApi() {
 
   const api = {
     state: async () => ({
-      base: '/sw-video',
+      base: SW_BASE,
       hasCredentials: !!(store.getSecret('apiId') && store.getSecret('apiHash')),
       hasSession: !!store.getSecret('session'),
       settings: store.data.settings,
@@ -100,6 +101,8 @@ export function createMobileApi() {
     getLessons: (courseId, refresh, onPartial, shouldStop) => tg.getLessons(courseId, { refresh: !!refresh, onPartial, shouldStop }),
     getMaterials: (courseId) => tg.getMaterials(courseId),
     prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
+    mediaInfo: (courseId, msgId) => tg.getMediaInfo(courseId, msgId),
+    downloadChunks: (courseId, msgId, fromChunk) => tg.downloadChunks(courseId, msgId, fromChunk),
     getProgress: async () => store.getProgress(),
     dismissCourse: async (courseId) => store.dismissCourse(courseId),
     setProgress: async (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch),

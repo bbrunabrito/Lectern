@@ -10,16 +10,20 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname === '/sw-video/range-test.bin') {
+  // O prefixo muda conforme onde o app está hospedado ("/" no Android, "/app/" na versão web): olha só a parte "/sw-video/...".
+  const at = url.pathname.indexOf('/sw-video/');
+  if (at < 0) return;
+  const path = url.pathname.slice(at);
+  if (path === '/sw-video/range-test.bin') {
     event.respondWith(handleRangeTest(event.request));
     return;
   }
-  const tgMatch = /^\/sw-video\/(?:v|tg)\/([^/]+)\/(\d+)$/.exec(url.pathname);
+  const tgMatch = /^\/sw-video\/(?:v|tg)\/([^/]+)\/(\d+)$/.exec(path);
   if (tgMatch) {
     event.respondWith(handleTelegramVideo(event.request, decodeURIComponent(tgMatch[1]), parseInt(tgMatch[2], 10)));
     return;
   }
-  const avatarMatch = /^\/sw-video\/([Aa])\/([^/]+)$/.exec(url.pathname);
+  const avatarMatch = /^\/sw-video\/([Aa])\/([^/]+)$/.exec(path);
   if (avatarMatch) {
     event.respondWith(handleAvatar(avatarMatch[1] === 'A', decodeURIComponent(avatarMatch[2])));
   }
