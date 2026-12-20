@@ -15,6 +15,7 @@
   "build": {
     "appId": "app.lectern.desktop",
     "productName": "Lectern",
+    "npmRebuild": false,
     "files": [
       "main.js",
       "build/icon.png",
