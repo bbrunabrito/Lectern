@@ -413,7 +413,7 @@ function renderTabs() {
 
 // O que conta como curso: canal com índice de curso OU marcado como biblioteca, que tenha vídeos
 // (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
-const isFeed = (c) => c.kind === 'news' || c.kind === 'deals'; // canais de texto
+const isFeed = (c) => ['news', 'deals', 'recipes', 'jobs'].includes(c.kind); // canais de texto
 function isShown(c) { return c.kind === 'comic' || isFeed(c) || c.kind === 'photos' || c.kind === 'audio' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
 function shownCourses() { return state.courses.filter((c) => isShown(c) && !isFeed(c) && c.kind !== 'photos' && c.kind !== 'audio'); }
 function shownPhotos() { return state.courses.filter((c) => c.kind === 'photos' && !c.hidden); }
@@ -801,13 +801,13 @@ function hydrateReadingCovers() {
 }
 
 // Painel para escolher o tipo do canal (no lugar do seletor do sistema).
-const KIND_ICON = { course: 'courses', movie: 'film', series: 'tv', anime: 'spark', video: 'video', sports: 'trophy', comic: 'reading', book: 'book', news: 'news', deals: 'tag', photos: 'image', audio: 'headphones', none: 'eyeoff' };
-const KIND_HUE = { course: 214, movie: 340, series: 262, anime: 300, video: 200, sports: 140, comic: 32, book: 24, news: 188, deals: 48, photos: 168, audio: 280, none: 220 };
+const KIND_ICON = { course: 'courses', movie: 'film', series: 'tv', anime: 'spark', video: 'video', sports: 'trophy', comic: 'reading', book: 'book', news: 'news', deals: 'tag', recipes: 'chef', jobs: 'briefcase', photos: 'image', audio: 'headphones', none: 'eyeoff' };
+const KIND_HUE = { course: 214, movie: 340, series: 262, anime: 300, video: 200, sports: 140, comic: 32, book: 24, news: 188, deals: 48, recipes: 18, jobs: 230, photos: 168, audio: 280, none: 220 };
 function kindSheet(all) {
   const c = state.kindPick && all.find((x) => x.id === state.kindPick);
   if (!c) return '';
   const cur = selKind(c);
-  const opts = [...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'photos', 'audio', 'none'];
+  const opts = [...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio', 'none'];
   return `<div class="ks" role="presentation"><div class="ks-back" data-ks-close></div>
     <div class="ks-panel" role="dialog" aria-modal="true" aria-label="${esc(t('m.kind.pick'))}">
       <div class="ks-grab"></div>
@@ -830,7 +830,7 @@ function renderLibraries() {
     .filter((c) => (!q || c.title.toLowerCase().includes(q)) && matchKind(c))
     .sort((x, y) => (isShown(y) - isShown(x)) || x.title.localeCompare(y.title));
   const hiddenN = all.filter((c) => c.hidden).length;
-  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'photos', 'audio'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
+  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.libraries')}</h1>
@@ -1566,7 +1566,7 @@ function render() {
     const seg = curSeg();
     document.querySelectorAll('[data-seg]').forEach((el) => { el.onclick = () => { state.seg = el.dataset.seg; render(); loadSeg({}); }; });
     if (seg === 'news') newsBind(root, { api, onChange: render, onOpen: (k) => { if (k === 'more') loadNews({ more: true }); else if (k === 'refresh') loadNews({ force: true }); else render(); } });
-    else if (seg === 'photos') photosBind(root, { api, courses: state.courses, onChange: render, onAction: (k) => loadSeg({ more: k === 'more', force: k === 'refresh' }) });
+    else if (seg === 'photos') photosBind(root, { api, courses: state.courses, onChange: render, onAction: (k) => { if (String(k).startsWith('toast:')) { const m = k.slice(6); if (m) { const h = document.createElement('div'); h.className = 'ph-toast'; h.textContent = m[0] === '!' ? t('m.ph.fail') + ' (' + m.slice(1) + ')' : t(m); document.body.appendChild(h); setTimeout(() => h.remove(), 2200); } } else loadSeg({ more: k === 'more', force: k === 'refresh' }); } });
     else if (seg === 'audio') audioBind(root, { courses: state.courses, t, lang: state.lang, onChange: render, onAction: (k) => loadSeg({ more: k === 'more', force: k === 'refresh' }) });
     if (entering) loadSeg({});
   } else if (state.tab === 'home' && shownNews().length && !state._newsHome) { state._newsHome = true; loadNews({}); }

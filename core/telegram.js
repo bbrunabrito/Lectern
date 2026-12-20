@@ -213,7 +213,7 @@ class TelegramService extends Emitter {
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'comic') { c.kind = 'comic'; c.index = false; c.library = false; } // canal de quadrinhos
       const picked = ((this.store.data.kinds || {})[c.id] || {}).kind;
       if (picked === 'photos' || picked === 'audio') { c.kind = picked; c.index = false; c.library = false; } // galeria de fotos e player de áudio
-      if (picked === 'news' || picked === 'deals') { c.kind = picked; c.index = false; c.library = false; } // canais de texto (feed): notícias, promoções
+      if (picked === 'news' || picked === 'deals' || picked === 'recipes' || picked === 'jobs') { c.kind = picked; c.index = false; c.library = false; } // canais de texto (feed): notícias, promoções
       if (picked === 'book') { c.kind = 'comic'; c.reading = 'book'; c.index = false; c.library = false; } // livros: mesma leitura dos quadrinhos (PDF, EPUB, CBZ)
       const stale = !c.library && !c.hidden && (!ix || now - ix.at > (ix.ok ? INDEX_YES_TTL : INDEX_NO_TTL));
       if (stale) this._indexQueue.push(c.id);
@@ -281,7 +281,7 @@ class TelegramService extends Emitter {
 
   // Escolhe o tipo do canal. 'course' e 'none' tiram do modo biblioteca.
   setKind(courseId, kind) {
-    if (![...MEDIA_KINDS, 'comic', 'book', 'news', 'deals', 'photos', 'audio', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
+    if (![...MEDIA_KINDS, 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
     (this.store.data.kinds ||= {})[courseId] = { kind, at: Date.now() };
     delete this.store.data.lessons[courseId]; // recalcula títulos e temporadas
     delete this.store.data.counts[courseId];
@@ -615,7 +615,8 @@ class TelegramService extends Emitter {
   // (~20-60 KB). Imagem enviada como arquivo usa a miniatura do documento (ou o arquivo todo em `big`). Devolve os bytes.
   async getPhotoBytes(courseId, msgId, big = false) {
     const key = `ph${big ? 'L' : 'M'}_${safeName(courseId)}_${msgId}.jpg`;
-    if (this.thumbCache.has(key)) return this.thumbCache.get(key);
+    const hit = this.thumbCache.has(key);
+    if (hit) return typeof this.thumbCache.get === 'function' ? this.thumbCache.get(key) : require('fs').readFileSync(hit); // no desktop o cache é de arquivos (sem get)
     return this._limit(async () => {
       const m = await this.getMessage(courseId, msgId);
       const media = m.media || {};

@@ -42,6 +42,11 @@ function createMediaServer(tg, drive) {
         res.writeHead(404); return res.end(); // pasta do Drive não tem avatar
       }
       if (kind === 'v') return await serveVideo(tg, req, res, courseId, Number(parts[3]));
+      if (kind === 'p' || kind === 'P') { // foto do Explorar: p = miniatura, P = tamanho grande
+        const buf = await tg.getPhotoBytes(courseId, Number(parts[3]), kind === 'P');
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400' });
+        return res.end(buf);
+      }
       if (kind === 't' || kind === 'a' || kind === 'A') {
         const file = kind === 't' ? await tg.getThumbPath(courseId, Number(parts[3])) : await tg.getAvatarPath(courseId, kind === 'A');
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });

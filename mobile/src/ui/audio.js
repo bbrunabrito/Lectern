@@ -6,6 +6,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const readPos = () => { try { return JSON.parse(localStorage.getItem(POS) || '{}'); } catch { return {}; } };
 const keyOf = (n) => n.courseId + ':' + n.id;
 
+import { Capacitor, registerPlugin } from '@capacitor/core';
+// Serviço do Android que segura o app vivo com a tela apagada (só no celular).
+const Keep = Capacitor.getPlatform() === 'android' ? registerPlugin('AudioKeep') : null;
+const keepOn = () => { try { Keep && Keep.start({ title: (audioNow() || {}).title || '' }); } catch {} };
+const keepOff = () => { try { Keep && Keep.stop(); } catch {} };
+
 const au = new Audio();
 au.preload = 'metadata';
 const p = { base: '/sw-video', queue: [], i: -1, speed: Number(localStorage.getItem('lectern.auSpeed')) || 1, lang: 'pt', t: (k) => k, listeners: new Set() };
@@ -68,9 +74,9 @@ export function audioStep(d) { const i = p.i + d; if (i >= 0 && i < p.queue.leng
 export function audioSpeed() { p.speed = SPEEDS[(SPEEDS.indexOf(p.speed) + 1) % SPEEDS.length]; au.playbackRate = p.speed; try { localStorage.setItem('lectern.auSpeed', String(p.speed)); } catch {} paint(); }
 export function audioClose() { savePos(true); au.pause(); au.removeAttribute('src'); au.load(); p.i = -1; try { navigator.mediaSession.metadata = null; } catch {} changed(); }
 
-au.addEventListener('play', changed);
-au.addEventListener('pause', () => { savePos(true); changed(); });
-au.addEventListener('ended', () => { savePos(true); if (p.i < p.queue.length - 1) audioStep(1); else changed(); });
+au.addEventListener('play', () => { keepOn(); changed(); });
+au.addEventListener('pause', () => { savePos(true); if (!au.ended || p.i >= p.queue.length - 1) keepOff(); changed(); });
+au.addEventListener('ended', () => { savePos(true); if (p.i < p.queue.length - 1) audioStep(1); else { keepOff(); changed(); } });
 au.addEventListener('timeupdate', () => { savePos(false); tick(); });
 au.addEventListener('error', () => { p.err = true; paint(); });
 au.addEventListener('playing', () => { p.err = false; });

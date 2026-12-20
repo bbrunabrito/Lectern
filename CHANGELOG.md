@@ -5,6 +5,10 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Desktop (Windows)
 
+### 1.3.0 — 2026-12-20
+- Nova tela **Explorar**: Notícias, Fotos e Áudio dos canais marcados com esses tipos (antes só existia no celular). Notícias com leitor de artigo e busca; Fotos com visualizador (setas do teclado); Áudio com player fixo embaixo (velocidade, retoma de onde parou, próxima faixa).
+- Na Biblioteca, o tipo do canal agora é uma lista (Quadrinhos, Livros, Notícias, Promoções, Receitas, Vagas, Fotos, Áudio) no lugar da caixa de Quadrinhos.
+
 ### 1.2.0 — 2026-12-19
 - Visual novo (Aurora): sidebar de vidro, botões com degradê, foco luminoso e Início com destaque grande e prateleiras. Usa o mesmo design system do celular (`design/`).
 - O telefone do login do Telegram também fica salvo na conta Lectern: ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
@@ -22,6 +26,12 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 - Primeira versão do instalador para Windows.
 
 ## Celular (Android)
+
+### 3.2.0 — 2026-12-20
+- **Áudio com a tela apagada:** o áudio continua tocando com a tela desligada ou em outro app (serviço em primeiro plano com notificação). Pede permissão de notificação na primeira vez.
+- **Fotos:** zoom com dois dedos, arrastar a foto ampliada, toque duplo para ampliar e botões para **salvar na galeria** (Imagens/Lectern) e **compartilhar**.
+- **Notícias:** busca dentro do feed e marcação do que já foi lido (as lidas ficam mais apagadas, as novas têm um ponto).
+- Novos tipos de canal: **Receitas** e **Vagas** (aparecem no Explorar, como feed).
 
 ### 3.1.0 — 2026-12-19
 - Notícias: novo tipo de canal. Em Bibliotecas, escolha "Notícias" num canal e aparece a aba Notícias, com as postagens de todos os canais juntas, da mais nova para a mais antiga, com filtro por canal, busca de mais e a notícia completa com links clicáveis.

@@ -335,7 +335,7 @@ function visibleCourses() {
 function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q || courseTitle(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q); }
 
 // ---------- navigation
-const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account' };
+const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account', explore: 'nav.explore' };
 // Leaving the course page turns the player off (otherwise it keeps playing hidden).
 function stopPlayer() {
   if (cast) stopCast(); // sem a página do curso não há como controlar a TV
@@ -372,6 +372,7 @@ function renderPage() {
   else if (v === 'progress') renderProgress();
   else if (v === 'library') renderLibrary();
   else if (v === 'account') renderAccount();
+  else if (v === 'explore') renderExplore();
 }
 
 $$('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); });
@@ -641,13 +642,12 @@ async function loadAfterSync() {
 // ---------- Libraries (movie/series channels without a course index)
 function renderLibrary() {
   const chans = state.courses.filter((c) => c.source !== 'drive');
-  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div class="lib-row"><span class="lib-av" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}</span><span class="lib-name">${esc(nice(c.title))}</span><label class="check"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(t('lib.asLibrary'))}</span></label><label class="check"><input type="checkbox" data-comic="${esc(c.id)}" ${c.kind === 'comic' ? 'checked' : ''}> <span>${esc(t('comics.label'))}</span></label></div>`).join('');
+  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div class="lib-row"><span class="lib-av" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}</span><span class="lib-name">${esc(nice(c.title))}</span><label class="check"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(t('lib.asLibrary'))}</span></label><select class="lib-kind" data-kind="${esc(c.id)}" aria-label="${esc(t('kind.label'))}">${[['', 'kind.none'], ['comic', 'comics.label'], ['book', 'kind.book'], ['news', 'kind.news'], ['deals', 'kind.deals'], ['recipes', 'kind.recipes'], ['jobs', 'kind.jobs'], ['photos', 'kind.photos'], ['audio', 'kind.audio']].map(([v, k]) => `<option value="${v}" ${(c.reading === 'book' ? 'book' : ['comic', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio'].includes(c.kind) ? c.kind : '') === v ? 'selected' : ''}>${esc(t(k))}</option>`).join('')}</select></div>`).join('');
   $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p><div class="lib-list">${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}</div>`;
-  $$('#content [data-comic]').forEach((el) => el.onchange = async () => {
-    const c = state.courses.find((x) => x.id === el.dataset.comic);
-    await api.setKind(el.dataset.comic, el.checked ? 'comic' : 'course');
-    if (c) { c.kind = el.checked ? 'comic' : c.kind; if (el.checked) { c.library = false; c.index = false; } }
-    loadCourses();
+  $$('#content [data-kind]').forEach((el) => el.onchange = async () => {
+    await api.setKind(el.dataset.kind, el.value || 'course');
+    state.courses = await api.listCourses();
+    renderLibrary();
   });
   $$('#content [data-lib]').forEach((el) => el.onchange = async () => {
     await api.setLibrary(el.dataset.lib, el.checked);
