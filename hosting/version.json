@@ -1,13 +1,13 @@
 {
-  "versionCode": 14,
-  "versionName": "3.1.0",
+  "versionCode": 15,
+  "versionName": "3.2.0",
   "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Novo: aba Explorar com Notícias, Fotos e Áudio, galeria de fotos, player de áudio e seletor de tipo de canal redesenhado (agora com Promoções, Esportes e Livros).",
+  "notes": "Áudio continua tocando com a tela apagada; fotos com zoom, salvar na galeria e compartilhar; notícias com busca e marcação de lidas; novos tipos de canal: Receitas e Vagas.",
   "desktop": {
     "version": "1.2.0",
     "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.2.0",
     "notes": "Visual novo (Aurora): sidebar de vidro, botões novos e Início com destaque grande e prateleiras; telefone do Telegram salvo na conta e tela de conta completa."
   },
   "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
-  "sha256": "1692e4856fb15a7f9fbcf67e0a207d621c3731347575c16f54a79a97fa8b22e5"
+  "sha256": "b247f1066c83f9f809f632380f55b486c803d0d6176bb8d433aa9f3acdfec5f4"
 }
