@@ -1,4 +1,4 @@
-const { messageToLesson, messageToComic, cleanTitle } = require('./lessons');
+const { messageToLesson, messageToComic, messageToNews, messageToAudio, messageToPhoto, cleanTitle } = require('./lessons');
 const { cbrToCbz } = require('./comics-archive');
 const { isIndexText, parseIndex, lessonTag } = require('./course-index');
 const { isMoviePost, parseMoviePost, matchPosts, parseEpisode, episodeTitle, episodeSection, episodeInfo, episodeLabel } = require('./movies');
@@ -26,7 +26,7 @@ const COUNT_TTL = 6 * 60 * 60 * 1000;
 // Reverificação do índice em segundo plano (abrir o módulo com "Atualizar aulas" força na hora).
 const INDEX_NO_TTL = 7 * 24 * 60 * 60 * 1000;
 const INDEX_YES_TTL = 7 * 24 * 60 * 60 * 1000;
-const MEDIA_KINDS = ['movie', 'series', 'anime', 'video'];
+const MEDIA_KINDS = ['movie', 'series', 'anime', 'video', 'sports'];
 const AHEAD = 4; // pedaços de 512KB baixados em paralelo à frente do player
 const CHUNK_CACHE_BYTES = 128 * 1024 * 1024;
 
@@ -211,6 +211,10 @@ class TelegramService extends Emitter {
       c.kind = c.library ? this._kindOf(c.id, c.title) : (c.hasIndex ? 'course' : null);
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'none') { c.kind = null; c.index = false; } // "Não mostrar" vale até para canal com índice
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'comic') { c.kind = 'comic'; c.index = false; c.library = false; } // canal de quadrinhos
+      const picked = ((this.store.data.kinds || {})[c.id] || {}).kind;
+      if (picked === 'photos' || picked === 'audio') { c.kind = picked; c.index = false; c.library = false; } // galeria de fotos e player de áudio
+      if (picked === 'news' || picked === 'deals') { c.kind = picked; c.index = false; c.library = false; } // canais de texto (feed): notícias, promoções
+      if (picked === 'book') { c.kind = 'comic'; c.reading = 'book'; c.index = false; c.library = false; } // livros: mesma leitura dos quadrinhos (PDF, EPUB, CBZ)
       const stale = !c.library && !c.hidden && (!ix || now - ix.at > (ix.ok ? INDEX_YES_TTL : INDEX_NO_TTL));
       if (stale) this._indexQueue.push(c.id);
       const cached = this.store.data.counts[c.id];
@@ -277,7 +281,7 @@ class TelegramService extends Emitter {
 
   // Escolhe o tipo do canal. 'course' e 'none' tiram do modo biblioteca.
   setKind(courseId, kind) {
-    if (![...MEDIA_KINDS, 'comic', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
+    if (![...MEDIA_KINDS, 'comic', 'book', 'news', 'deals', 'photos', 'audio', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
     (this.store.data.kinds ||= {})[courseId] = { kind, at: Date.now() };
     delete this.store.data.lessons[courseId]; // recalcula títulos e temporadas
     delete this.store.data.counts[courseId];
@@ -569,8 +573,12 @@ class TelegramService extends Emitter {
       }
       return { items, nextOffset: last, done: scanned < SCAN && items.length < limit };
     };
-    // O gramjs não tem limite de tempo por requisição e dorme em silêncio em FLOOD_WAIT (<=60 s) ou
-    // com o WSS parado; se passar de 15 s, derruba a conexão, reconecta e tenta uma vez de novo.
+    return this._withReconnect(run);
+  }
+
+  // O gramjs não tem limite de tempo por requisição e dorme em silêncio em FLOOD_WAIT (<=60 s) ou
+  // com o WSS parado; se passar de 15 s, derruba a conexão, reconecta e tenta uma vez de novo.
+  async _withReconnect(run) {
     const withTimeout = (p, ms) => { let to; return Promise.race([p, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), ms); })]).finally(() => clearTimeout(to)); };
     try {
       return await withTimeout(run(), 15000);
@@ -580,6 +588,99 @@ class TelegramService extends Emitter {
       await withTimeout(this.client.connect(), 10000);
       return await withTimeout(run(), 20000);
     }
+  }
+
+  // Feed de um canal de notícias, da mensagem mais nova para a mais antiga. Sem filtro de mídia: o que importa é o texto.
+  async getFeedPage(courseId, { limit = 30, offsetId = 0, search = '' } = {}) {
+    this.busy();
+    const run = async () => {
+      const peer = await this._peer(courseId);
+      const items = [];
+      let last = 0, scanned = 0;
+      for await (const m of this.client.iterMessages(peer, { limit: 60, offsetId: Number(offsetId) || 0, search: search || undefined })) {
+        scanned++;
+        last = m.id;
+        const n = messageToNews(m, courseId);
+        if (!n) continue;
+        this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+        items.push(n);
+        if (items.length >= limit) break;
+      }
+      return { items, nextOffset: last, done: scanned < 60 && items.length < limit };
+    };
+    return this._withReconnect(run);
+  }
+
+  // Foto de uma mensagem (notícia, galeria). `big` = maior tamanho que o Telegram oferece; senão uma miniatura média
+  // (~20-60 KB). Imagem enviada como arquivo usa a miniatura do documento (ou o arquivo todo em `big`). Devolve os bytes.
+  async getPhotoBytes(courseId, msgId, big = false) {
+    const key = `ph${big ? 'L' : 'M'}_${safeName(courseId)}_${msgId}.jpg`;
+    if (this.thumbCache.has(key)) return this.thumbCache.get(key);
+    return this._limit(async () => {
+      const m = await this.getMessage(courseId, msgId);
+      const media = m.media || {};
+      const photo = m.photo || media.photo || (media.webpage && media.webpage.photo);
+      let buf = null;
+      if (photo) {
+        const sizes = (photo.sizes || []).filter((x) => x.className === 'PhotoSize' || x.className === 'PhotoCachedSize').sort((a, b) => (a.w || 0) - (b.w || 0));
+        const pick = big ? sizes[sizes.length - 1] : (sizes.find((x) => (x.w || 0) >= 480) || sizes[sizes.length - 1]);
+        if (!pick) throw new Error('sem foto');
+        buf = await this.client.downloadMedia(m, { thumb: pick });
+      } else if (media.document) {
+        if (big) buf = await this.client.downloadMedia(m, {});
+        else {
+          const th = (media.document.thumbs || []).filter((x) => x.className === 'PhotoSize' || x.className === 'PhotoCachedSize').sort((a, b) => (b.w || 0) - (a.w || 0))[0];
+          if (!th) throw new Error('sem miniatura');
+          buf = await this.client.downloadMedia(m, { thumb: th });
+        }
+      }
+      if (!buf || !buf.length) throw new Error('sem foto');
+      this.thumbCache.set(key, buf);
+      return buf;
+    });
+  }
+  getFeedPhoto(courseId, msgId) { return this.getPhotoBytes(courseId, msgId, false); }
+
+  // Fotos de um canal (galeria), da mais nova para a mais antiga.
+  async getPhotosPage(courseId, { limit = 48, offsetId = 0 } = {}) {
+    this.busy();
+    const { Api } = require('telegram');
+    const run = async () => {
+      const peer = await this._peer(courseId);
+      const items = [];
+      let last = 0, scanned = 0;
+      for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterPhotos(), limit, offsetId: Number(offsetId) || 0 })) {
+        scanned++;
+        last = m.id;
+        const p = messageToPhoto(m, courseId);
+        if (!p) continue;
+        this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+        items.push(p);
+      }
+      return { items, nextOffset: last, done: scanned < limit };
+    };
+    return this._withReconnect(run);
+  }
+
+  // Faixas de áudio de um canal (podcast, audiolivro, música), da mais nova para a mais antiga. `search` usa a busca do Telegram.
+  async getAudioPage(courseId, { limit = 40, offsetId = 0, search = '' } = {}) {
+    this.busy();
+    const { Api } = require('telegram');
+    const run = async () => {
+      const peer = await this._peer(courseId);
+      const items = [];
+      let last = 0, scanned = 0;
+      for await (const m of this.client.iterMessages(peer, { filter: new Api.InputMessagesFilterMusic(), limit, offsetId: Number(offsetId) || 0, search: search || undefined })) {
+        scanned++;
+        last = m.id;
+        const a = messageToAudio(m, courseId);
+        if (!a) continue;
+        this._msgCache.set(courseId + ':' + m.id, { t: Date.now(), m });
+        items.push(a);
+      }
+      return { items, nextOffset: last, done: scanned < limit };
+    };
+    return this._withReconnect(run);
   }
 
   // Baixa o arquivo de um quadrinho inteiro (Buffer).
@@ -732,7 +833,7 @@ class TelegramService extends Emitter {
     this.busy();
     const m = await this.getMessage(courseId, msgId);
     const doc = m.media.document;
-    return { size: Number(doc.size), mime: doc.mimeType && doc.mimeType.startsWith('video/') ? doc.mimeType : 'video/mp4' };
+    return { size: Number(doc.size), mime: doc.mimeType && /^(video|audio)\//.test(doc.mimeType) ? doc.mimeType : 'video/mp4' };
   }
 
   // MP4 com o `moov` no começo e o `mdat` repartido em centenas de blocos: o decodificador do

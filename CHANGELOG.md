@@ -23,6 +23,17 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Celular (Android)
 
+### 3.1.0 — 2026-12-19
+- Notícias: novo tipo de canal. Em Bibliotecas, escolha "Notícias" num canal e aparece a aba Notícias, com as postagens de todos os canais juntas, da mais nova para a mais antiga, com filtro por canal, busca de mais e a notícia completa com links clicáveis.
+- A foto de cada notícia só carrega sozinha no Wi-Fi e só do que aparece na tela; fora do Wi-Fi, toque para carregar.
+- O Início mostra as últimas notícias quando há canais desse tipo.
+- Serve para qualquer canal de texto: notícias, promoções e cupons, dicas, vagas, receitas.
+- Escolha do tipo do canal num painel no padrão do app (no lugar da lista do sistema), com ícone e explicação de cada tipo.
+- Tipos novos: Promoções (feed), Esportes (vídeos), Livros (PDF e EPUB, na aba Leitura), Fotos e Áudio.
+- Fotos: galeria em grade com visualizador em tela cheia (deslizar para trocar, toque para ampliar). As miniaturas só carregam sozinhas no Wi-Fi.
+- Áudio: player para podcasts, audiolivros e música, com controles que seguem ao trocar de aba, voltar 15 s, avançar 30 s, velocidade (0,75× a 2×), retomar de onde parou e controles na tela de bloqueio.
+- Quando há mais de um desses tipos, a aba vira "Explorar", com Notícias, Fotos e Áudio.
+
 ### 3.0.1 — 2026-12-19
 - Verificar atualização volta a funcionar: a consulta de versão era bloqueada e o app dizia "versão mais recente" mesmo com versão nova (corrigido também no servidor, então quem está na 2.9 já enxerga as novas).
 - O aviso de nova versão some assim que você atualiza, em vez de ficar até 6 horas na tela.

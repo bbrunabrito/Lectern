@@ -2,6 +2,9 @@ import { mt } from './i18n-mobile.js';
 import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
+import { newsHtml, newsBind, newsLoad, newsClose, newsTop, newsState, ago } from './news.js';
+import { photosHtml, photosBind, photosLoad, photosViewerClose, photosViewerOpen } from './photos.js';
+import { audioHtml, audioBind, audioLoad, audioSetup, audioPause, audioOnChange } from './audio.js';
 import { checkUpdate, currentVersion, canUpdateInApp, installUpdate, continueInstall, openInstallSettings } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
 import { getCoverMode, setCoverMode, coverCount, coverClear, peekCover } from './comic-cover.js';
@@ -46,6 +49,8 @@ const state = {
   coursesQuery: '',
   libQuery: '',
   libKind: 'all',
+  kindPick: null,
+  seg: '',
   readingQuery: '',
   activeCourse: null,
   activeSection: null,
@@ -129,6 +134,8 @@ async function loadData() {
 
 async function boot() {
   const st = await api.state();
+  audioSetup({ base: st.base || '/sw-video', lang: (st.settings && st.settings.lang) || 'pt', t });
+  audioOnChange(() => { if (state.tab === 'news' && curSeg() === 'audio') exploreRefresh(); });
   state.base = st.base || '/sw-video';
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
@@ -388,6 +395,7 @@ function renderTabs() {
     ['home', icons.home(), t('m.nav.home')],
     ['courses', icons.video(), t('m.nav.courses')],
     ['reading', icons.reading(), t('m.nav.reading')],
+    ...(exploreSegs().length ? [['news', icons.news(), exploreSegs().length > 1 ? t('m.nav.explore') : t('m.nav.' + exploreSegs()[0])]] : []),
     ['libraries', icons.libraries(), t('m.nav.libraries')],
     ['account', icons.account(), t('m.nav.account')],
   ];
@@ -405,8 +413,14 @@ function renderTabs() {
 
 // O que conta como curso: canal com índice de curso OU marcado como biblioteca, que tenha vídeos
 // (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
-function isShown(c) { return c.kind === 'comic' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
-function shownCourses() { return state.courses.filter(isShown); }
+const isFeed = (c) => c.kind === 'news' || c.kind === 'deals'; // canais de texto
+function isShown(c) { return c.kind === 'comic' || isFeed(c) || c.kind === 'photos' || c.kind === 'audio' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
+function shownCourses() { return state.courses.filter((c) => isShown(c) && !isFeed(c) && c.kind !== 'photos' && c.kind !== 'audio'); }
+function shownPhotos() { return state.courses.filter((c) => c.kind === 'photos' && !c.hidden); }
+function shownAudio() { return state.courses.filter((c) => c.kind === 'audio' && !c.hidden); }
+// Seções da aba Explorar que têm canal: Notícias (e promoções), Fotos e Áudio.
+function exploreSegs() { return [...(shownNews().length ? ['news'] : []), ...(shownPhotos().length ? ['photos'] : []), ...(shownAudio().length ? ['audio'] : [])]; }
+function shownNews() { return state.courses.filter((c) => isFeed(c) && !c.hidden); }
 function shownVideos() { return shownCourses().filter((c) => c.kind !== 'comic'); }
 function shownComics() { return shownCourses().filter((c) => c.kind === 'comic'); }
 // Capas chegam pelo Service Worker. Logo após instalar/atualizar o app ele ainda não controla a página e
@@ -422,7 +436,7 @@ document.addEventListener('error', (e) => {
   setTimeout(() => { img.src = base + '?r=' + Date.now(); }, 900 * (tries + 1));
 }, true);
 
-const KINDS = ['course', 'movie', 'series', 'anime', 'video', 'comic'];
+const KINDS = ['course', 'movie', 'series', 'anime', 'video', 'sports', 'comic'];
 
 // Capa sem imagem: degradê estável (pelo título) com as iniciais, em vez de um bloco cinza liso.
 function hueOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
@@ -437,9 +451,9 @@ function coverInner(c) {
 // Palavra certa por tipo de canal: série/anime = episódio, vídeo = vídeo, o resto = aula.
 const unitSuffix = (c) => (c && (c.kind === 'series' || c.kind === 'anime') ? '.ep' : c && c.kind === 'video' ? '.vid' : '');
 const tk = (c, key, vars) => { const k = key + unitSuffix(c); const r = t(k, vars); return r === k ? t(key, vars) : r; };
-function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : c.kind === 'video' ? 'm.card.videos' : 'm.card.lessons'; }
+function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : (c.kind === 'video' || c.kind === 'sports') ? 'm.card.videos' : 'm.card.lessons'; }
 // Texto do destaque da Início conforme o tipo do canal (filmes, episódios, vídeos ou aulas).
-function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : c.kind === 'video' ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
+function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : (c.kind === 'video' || c.kind === 'sports') ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
 function metaOf(c, pct) { return pct > 0 ? `${pct}%` : (c.count ? t(countKey(c), { n: c.count }) : ''); }
 function agoText(ts) {
   if (!ts) return '';
@@ -590,6 +604,14 @@ function renderHome() {
       })()}
 
       ${(() => {
+        const top = newsTop(state.courses, 3);
+        if (!top.length) return '';
+        const nm = new Map(shownNews().map((c) => [c.id, c.title]));
+        return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.news.home')}</h3><button class="m-link" id="btn-home-news">${t('m.news.seeAll')}</button></div>
+          <div class="m-fav-list nw-home">${top.map((n) => `<div class="m-fav-row nw-home-row" data-home-news="${esc(n.courseId)}:${n.id}"><span class="m-fr-text"><b>${esc(n.title || n.summary)}</b><small>${esc(nm.get(n.courseId) || '')} · ${esc(ago(n.date, state.lang))}</small></span></div>`).join('')}</div>`;
+      })()}
+
+      ${(() => {
         if (!kinds.length) return `<div class="m-empty-guide"><h3>${t('m.home.emptyTitle')}</h3><ol><li>${t('m.home.empty1')}</li><li>${t('m.home.empty2')}</li><li>${t('m.home.empty3')}</li></ol></div>`;
         return kinds.map((k) => {
           // o que já está em "Continuar" / "Em andamento" não se repete aqui (a não ser que a seção ficasse vazia)
@@ -705,7 +727,8 @@ function renderCourses() {
 
 // Valor do seletor de tipo: o tipo atual do canal, ou "none" se não for nada disso.
 function selKind(c) {
-  if (c.kind === 'comic') return 'comic';
+  if (c.kind === 'comic') return c.reading === 'book' ? 'book' : 'comic';
+  if (isFeed(c) || c.kind === 'photos' || c.kind === 'audio') return c.kind;
   if (c.library && KINDS.includes(c.kind)) return c.kind;
   if (c.hasIndex && c.kind === 'course') return 'course';
   return 'none';
@@ -777,6 +800,27 @@ function hydrateReadingCovers() {
   });
 }
 
+// Painel para escolher o tipo do canal (no lugar do seletor do sistema).
+const KIND_ICON = { course: 'courses', movie: 'film', series: 'tv', anime: 'spark', video: 'video', sports: 'trophy', comic: 'reading', book: 'book', news: 'news', deals: 'tag', photos: 'image', audio: 'headphones', none: 'eyeoff' };
+const KIND_HUE = { course: 214, movie: 340, series: 262, anime: 300, video: 200, sports: 140, comic: 32, book: 24, news: 188, deals: 48, photos: 168, audio: 280, none: 220 };
+function kindSheet(all) {
+  const c = state.kindPick && all.find((x) => x.id === state.kindPick);
+  if (!c) return '';
+  const cur = selKind(c);
+  const opts = [...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'photos', 'audio', 'none'];
+  return `<div class="ks" role="presentation"><div class="ks-back" data-ks-close></div>
+    <div class="ks-panel" role="dialog" aria-modal="true" aria-label="${esc(t('m.kind.pick'))}">
+      <div class="ks-grab"></div>
+      <h3 class="ks-title">${esc(c.title)}</h3><p class="ks-sub">${t('m.kind.pick')}</p>
+      <div class="ks-list">${opts.map((kk) => `
+        <button class="ks-opt${cur === kk ? ' on' : ''}" data-ks-pick="${kk}">
+          <i class="ks-ic" style="--h:${KIND_HUE[kk]}">${icons[KIND_ICON[kk]]()}</i>
+          <span class="ks-tx"><b>${t('m.kind.' + kk)}</b><small>${t('m.kd.' + kk)}</small></span>
+          <i class="ks-ck">${cur === kk ? icons.check() : ''}</i>
+        </button>`).join('')}</div>
+    </div></div>`;
+}
+
 function renderLibraries() {
   const q = state.libQuery.toLowerCase();
   const all = state.courses.slice();
@@ -786,7 +830,7 @@ function renderLibraries() {
     .filter((c) => (!q || c.title.toLowerCase().includes(q)) && matchKind(c))
     .sort((x, y) => (isShown(y) - isShown(x)) || x.title.localeCompare(y.title));
   const hiddenN = all.filter((c) => c.hidden).length;
-  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
+  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'photos', 'audio'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.libraries')}</h1>
@@ -798,7 +842,7 @@ function renderLibraries() {
         ${list.map((c) => {
           const status = channelStatus(c);
           const k = selKind(c);
-          const meta = [k !== 'none' ? t('m.kind.' + k) : '', c.count && k !== 'comic' ? t(countKey(c), { n: c.count }) : ''].filter(Boolean).join(' · ');
+          const meta = [k !== 'none' ? t('m.kind.' + k) : '', c.count && k !== 'comic' && k !== 'book' ? t(countKey(c), { n: c.count }) : ''].filter(Boolean).join(' · ');
           return `
             <div class="m-chan ${c.hidden ? 'is-hidden' : ''}">
               <div class="m-chan-top">
@@ -810,10 +854,7 @@ function renderLibraries() {
                 </div>
               </div>
               <div class="m-chan-actions">
-                <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
-                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((kk) => `
-                    <option value="${kk}" ${k === kk ? 'selected' : ''}>${t('m.kind.' + kk)}</option>`).join('')}
-                </select>
+                <button class="m-kindbtn" data-kind-open="${esc(c.id)}" aria-haspopup="dialog"><span>${t('m.kind.' + k)}</span>${icons.chev()}</button>
                 <button class="m-icon-btn lib-hide${c.hidden ? ' on' : ''}" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}" title="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}" aria-label="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}">${icons.eye()}</button>
               </div>
             </div>
@@ -822,6 +863,7 @@ function renderLibraries() {
       </div>
       ${list.length ? '' : `<p class="m-muted" style="margin-top:20px">${t('m.lib.none')}</p>`}
     </div>
+    ${kindSheet(all)}
   `;
 }
 
@@ -1489,7 +1531,7 @@ async function checkUpdateNow() {
 function refreshUpdateMsg() { const el = document.getElementById('upd-msg'); if (el) el.textContent = state.updMsg || ''; }
 
 function render() {
-  if (state.playerLesson) return renderPlayer();
+  if (state.playerLesson) { audioPause(); return renderPlayer(); }
   if (state.activeCourse) {
     const html = renderCourseDetail();
     const hero = root.querySelector('.m-detail-hero');
@@ -1508,6 +1550,7 @@ function render() {
   if (state.tab === 'home') body = renderHome();
   else if (state.tab === 'courses') body = renderCourses();
   else if (state.tab === 'reading') body = renderReading();
+  else if (state.tab === 'news') body = renderExplore();
   else if (state.tab === 'libraries') body = renderLibraries();
   else body = renderAccount();
 
@@ -1519,6 +1562,40 @@ function render() {
   bindMainEvents();
   if (state.tab === 'home') state._markShown = true;
   if (state.tab === 'reading') hydrateReadingCovers();
+  if (state.tab === 'news') {
+    const seg = curSeg();
+    document.querySelectorAll('[data-seg]').forEach((el) => { el.onclick = () => { state.seg = el.dataset.seg; render(); loadSeg({}); }; });
+    if (seg === 'news') newsBind(root, { api, onChange: render, onOpen: (k) => { if (k === 'more') loadNews({ more: true }); else if (k === 'refresh') loadNews({ force: true }); else render(); } });
+    else if (seg === 'photos') photosBind(root, { api, courses: state.courses, onChange: render, onAction: (k) => loadSeg({ more: k === 'more', force: k === 'refresh' }) });
+    else if (seg === 'audio') audioBind(root, { courses: state.courses, t, lang: state.lang, onChange: render, onAction: (k) => loadSeg({ more: k === 'more', force: k === 'refresh' }) });
+    if (entering) loadSeg({});
+  } else if (state.tab === 'home' && shownNews().length && !state._newsHome) { state._newsHome = true; loadNews({}); }
+}
+
+// Seção atual da aba Explorar (a primeira que tiver canal, se a escolhida sumiu).
+function curSeg() { const segs = exploreSegs(); return segs.includes(state.seg) ? state.seg : segs[0] || 'news'; }
+function segBar() {
+  const segs = exploreSegs();
+  if (segs.length < 2) return '';
+  const cur = curSeg();
+  return `<div class="ex-seg" role="tablist">${segs.map((x) => `<button role="tab" aria-selected="${cur === x}" class="${cur === x ? 'on' : ''}" data-seg="${x}">${t('m.nav.' + x)}</button>`).join('')}</div>`;
+}
+function renderExplore() {
+  const seg = curSeg(), topbar = segBar();
+  if (seg === 'photos') return photosHtml({ courses: state.courses, t, topbar });
+  if (seg === 'audio') return audioHtml({ courses: state.courses, t, topbar });
+  return newsHtml({ courses: state.courses, lang: state.lang, t, topbar });
+}
+function exploreRefresh() { if (state.tab === 'news' && !state.activeCourse && !state.playerLesson) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
+function loadSeg(o) {
+  const seg = curSeg(), onChange = exploreRefresh;
+  if (seg === 'photos') return photosLoad({ api, courses: state.courses, ...o, onChange });
+  if (seg === 'audio') return audioLoad({ api, courses: state.courses, ...o, onChange });
+  return loadNews(o);
+}
+
+function loadNews(o) {
+  return newsLoad({ api, courses: state.courses, ...o, onChange: () => { if ((state.tab === 'news' || state.tab === 'home') && !state.activeCourse && !state.playerLesson) { const y = window.scrollY; render(); window.scrollTo(0, y); } } });
 }
 
 function bindMainEvents() {
@@ -1601,6 +1678,8 @@ function bindMainEvents() {
   });
 
   { const el = document.getElementById('r-search'); if (el) el.oninput = (e) => { state.readingQuery = e.target.value; render(); }; }
+  document.getElementById('btn-home-news')?.addEventListener('click', () => { state.tab = 'news'; render(); });
+  document.querySelectorAll('[data-home-news]').forEach((el) => { el.onclick = () => { newsState.open = el.dataset.homeNews; state.tab = 'news'; render(); }; });
   document.getElementById('btn-go-libs')?.addEventListener('click', () => { state.tab = 'libraries'; render(); });
   { const el = document.getElementById('lib-search'); if (el) el.oninput = (e) => { state.libQuery = e.target.value; render(); }; }
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
@@ -1616,11 +1695,18 @@ function bindMainEvents() {
       render();
     };
   });
-  document.querySelectorAll('[data-kind-id]').forEach((el) => {
-    el.onchange = async () => {
-      await api.setKind(el.dataset.kindId, el.value);
-      state.courses = await api.listCourses();
-      if (state.kindFilter !== 'all' && !videoKindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+  document.querySelectorAll('[data-kind-open]').forEach((el) => { el.onclick = () => { state.kindPick = el.dataset.kindOpen; render(); }; });
+  document.querySelectorAll('[data-ks-close]').forEach((el) => { el.onclick = () => { state.kindPick = null; render(); }; });
+  document.querySelectorAll('[data-ks-pick]').forEach((el) => {
+    el.onclick = async () => {
+      const id = state.kindPick;
+      state.kindPick = null;
+      if (id && el.dataset.ksPick !== selKind(state.courses.find((x) => x.id === id) || {})) {
+        await api.setKind(id, el.dataset.ksPick);
+        state.courses = await api.listCourses();
+        state._newsHome = false; // o feed do Início recarrega com a nova lista de canais
+        if (state.kindFilter !== 'all' && !videoKindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+      }
       render();
     };
   });
@@ -1839,6 +1925,9 @@ function goBack() {
   if (closeSheet()) return true;
   const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
   if (press('#p-back') || press('#cr-close') || press('#cr-series-back') || press('#cr-back')) return true;
+  if (state.kindPick) { state.kindPick = null; render(); return true; }
+  if (state.tab === 'news' && photosViewerOpen()) { photosViewerClose(); render(); return true; }
+  if (state.tab === 'news' && newsClose()) { render(); return true; }
   if (state.onboard > 0 && press('#ob-back')) return true;
   if (q('#l-btn') && state.loginStep === 1) { state.loginStep = 0; state.loginErr = ''; renderLogin(); return true; } // login: chaves → conta
   if (q('#l-btn') && state.loginStep >= 2 && !state.loginBusy) return true; // já pedindo telefone/código: não sai do app por engano

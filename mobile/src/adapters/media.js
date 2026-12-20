@@ -66,7 +66,7 @@ async function serveRange(tg, port, courseId, lessonId, range) {
       ok: true,
       status: 206,
       headers: {
-        'Content-Type': doc.mimeType && doc.mimeType.startsWith('video/') ? doc.mimeType : 'video/mp4',
+        'Content-Type': doc.mimeType && /^(video|audio)\//.test(doc.mimeType) ? doc.mimeType : 'video/mp4',
         'Accept-Ranges': 'bytes',
         'Content-Length': String(end - start + 1),
         'Content-Range': `bytes ${start}-${end}/${total}`,

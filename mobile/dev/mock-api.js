@@ -9,6 +9,8 @@ const courses = [
   { ...base, id: '5', title: 'MM HD', count: 10932, kind: 'movie', library: true },
   { ...base, id: '6', title: 'TrailersBR | Filmes e Séries', count: 54, kind: 'video', library: true },
   { ...base, id: '9', title: 'Quadrinhos Marvel PT', count: 0, kind: 'comic', index: false },
+  { ...base, id: '20', title: 'g1 Notícias', count: 0, kind: 'news', index: false },
+  { ...base, id: '21', title: 'Tecnoblog', count: 0, kind: 'news', index: false },
   { ...base, id: '7', title: 'Promos Tech - Cupons e ofertas', index: false, kind: null, count: 0 },
   { ...base, id: '8', title: 'Telegram Brasil', index: false, kind: null, count: 0 },
 ];
@@ -91,7 +93,16 @@ window.api = {
   setComicPage: async (cid, id, page) => { comicProg[String(id)] = { page, at: Date.now() }; return true; },
   state: async () => ({ base: '/sw-video', hasCredentials: !location.search.includes('login'), hasSession: true, settings, sync, library: {} }),
   init: async () => true,
+  syncSummary: async () => ({ courses: 0, comics: 0 }),
+  syncRefreshVerified: async () => false,
   me: async () => ({ name: 'Wanderson Alves', username: 'wander_alvess' }),
+  getFeedPage: async (cid, o = {}) => {
+    const now = Math.floor(Date.now() / 1000), off = Number(o.offsetId) || 0;
+    const mk = (i) => ({ id: 1000 - i, courseId: cid, date: now - i * 2400 - (cid === '21' ? 900 : 0), title: (cid === '20' ? 'Governo anuncia novo pacote de medidas para o setor ' : 'Novo celular dobrável chega ao Brasil com preço inicial ') + (i + 1), body: 'Texto completo da notícia número ' + (i + 1) + '.\nMais detalhes em https://exemplo.com/materia/' + i, summary: 'Resumo curto da notícia número ' + (i + 1) + ', com duas linhas de texto para mostrar o corte.', links: ['https://exemplo.com/materia/' + i], host: 'exemplo.com', hasPhoto: i % 2 === 0, hasVideo: false, views: 100, group: '' });
+    const start = off ? 1000 - off + 1 : 0, items = Array.from({ length: 6 }, (_, k) => mk(start + k));
+    return { items, nextOffset: items[items.length - 1].id, done: start >= 12 };
+  },
+  getFeedPhoto: async () => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 640, 360); gr.addColorStop(0, '#4251DD'); gr.addColorStop(1, '#0B0C10'); g.fillStyle = gr; g.fillRect(0, 0, 640, 360); const b = await new Promise((r) => c.toBlob(r, 'image/jpeg')); return new Uint8Array(await b.arrayBuffer()); },
   listCourses: async () => courses,
   getProgress: async () => ({
     progress: { 1: { 10: { pos: 300, dur: 600 }, 11: { pos: 600, dur: 600, done: true } }, 3: { 1: { pos: 100, dur: 1300 } } },
