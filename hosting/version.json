@@ -1,13 +1,13 @@
 {
-  "versionCode": 15,
-  "versionName": "3.2.0",
-  "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Áudio continua tocando com a tela apagada; fotos com zoom, salvar na galeria e compartilhar; notícias com busca e marcação de lidas; novos tipos de canal: Receitas e Vagas.",
-  "desktop": {
-    "version": "1.3.0",
-    "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.3.0",
-    "notes": "Nova tela Explorar (notícias, fotos e áudio dos seus canais), tipos de canal Receitas e Vagas e seletor de tipo na Biblioteca."
-  },
-  "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
-  "sha256": "b247f1066c83f9f809f632380f55b486c803d0d6176bb8d433aa9f3acdfec5f4"
+    "versionCode":  16,
+    "versionName":  "3.3.0",
+    "url":  "https://github.com/wanderalvess/Lectern-fork/releases/latest",
+    "notes":  "Baixe vídeos e áudios para ver offline (e Baixar todos); nova seção Armazenamento nos Ajustes; notícias, fotos e listas do Explorar ficam salvas no aparelho.",
+    "desktop":  {
+                    "version":  "1.3.0",
+                    "url":  "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.3.0",
+                    "notes":  "Nova tela Explorar (notícias, fotos e áudio dos seus canais), tipos de canal Receitas e Vagas e seletor de tipo na Biblioteca."
+                },
+    "apk":  "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
+    "sha256":  "0cea944c4e65024d20cca752c386b38c51dce9d931b812193efdc981d62322d5"
 }
