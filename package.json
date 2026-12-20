@@ -20,6 +20,7 @@
       "build/icon.png",
       "preload.js",
       "src/**/*",
+      "core/**/*",
       "renderer/**/*",
       "design/**/*",
       "package.json",
