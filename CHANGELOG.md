@@ -5,6 +5,10 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Desktop (Windows)
 
+### 1.3.0 — 2026-12-20
+- Nova tela **Explorar**: Notícias, Fotos e Áudio dos canais marcados com esses tipos (antes só existia no celular). Notícias com leitor de artigo e busca; Fotos com visualizador (setas do teclado); Áudio com player fixo embaixo (velocidade, retoma de onde parou, próxima faixa).
+- Na Biblioteca, o tipo do canal agora é uma lista (Quadrinhos, Livros, Notícias, Promoções, Receitas, Vagas, Fotos, Áudio) no lugar da caixa de Quadrinhos.
+
 ### 1.2.0 — 2026-12-19
 - Visual novo (Aurora): sidebar de vidro, botões com degradê, foco luminoso e Início com destaque grande e prateleiras. Usa o mesmo design system do celular (`design/`).
 - O telefone do login do Telegram também fica salvo na conta Lectern: ao entrar em outro aparelho o campo já vem preenchido e só falta o código. Só o número sobe (nunca código, senha ou sessão). "Esquecer meu telefone" na tela da conta apaga da conta e do aparelho; sair da conta apaga o telefone do aparelho.
@@ -22,6 +26,29 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 - Primeira versão do instalador para Windows.
 
 ## Celular (Android)
+
+### 3.3.0 — 2026-12-20
+- **Baixar para ver depois:** botão de baixar em cada episódio, vídeo, aula e faixa de áudio, e **Baixar todos** na página da série. Os baixados abrem na hora e tocam sem internet. Filtro **Baixados** na lista.
+- Downloads em segundo plano (notificação com progresso), retomam de onde pararam e só usam dados móveis se você permitir (opção **Baixar só no Wi-Fi**).
+- **Armazenamento** nos Ajustes: espaço usado por downloads, quadrinhos, notícias, fotos e listas, espaço livre no aparelho, limite do cache e limpeza por tipo.
+- Notícias, fotos e listas do Explorar ficam salvas no aparelho: aparecem na hora e funcionam offline.
+
+### 3.2.0 — 2026-12-20
+- **Áudio com a tela apagada:** o áudio continua tocando com a tela desligada ou em outro app (serviço em primeiro plano com notificação). Pede permissão de notificação na primeira vez.
+- **Fotos:** zoom com dois dedos, arrastar a foto ampliada, toque duplo para ampliar e botões para **salvar na galeria** (Imagens/Lectern) e **compartilhar**.
+- **Notícias:** busca dentro do feed e marcação do que já foi lido (as lidas ficam mais apagadas, as novas têm um ponto).
+- Novos tipos de canal: **Receitas** e **Vagas** (aparecem no Explorar, como feed).
+
+### 3.1.0 — 2026-12-19
+- Notícias: novo tipo de canal. Em Bibliotecas, escolha "Notícias" num canal e aparece a aba Notícias, com as postagens de todos os canais juntas, da mais nova para a mais antiga, com filtro por canal, busca de mais e a notícia completa com links clicáveis.
+- A foto de cada notícia só carrega sozinha no Wi-Fi e só do que aparece na tela; fora do Wi-Fi, toque para carregar.
+- O Início mostra as últimas notícias quando há canais desse tipo.
+- Serve para qualquer canal de texto: notícias, promoções e cupons, dicas, vagas, receitas.
+- Escolha do tipo do canal num painel no padrão do app (no lugar da lista do sistema), com ícone e explicação de cada tipo.
+- Tipos novos: Promoções (feed), Esportes (vídeos), Livros (PDF e EPUB, na aba Leitura), Fotos e Áudio.
+- Fotos: galeria em grade com visualizador em tela cheia (deslizar para trocar, toque para ampliar). As miniaturas só carregam sozinhas no Wi-Fi.
+- Áudio: player para podcasts, audiolivros e música, com controles que seguem ao trocar de aba, voltar 15 s, avançar 30 s, velocidade (0,75× a 2×), retomar de onde parou e controles na tela de bloqueio.
+- Quando há mais de um desses tipos, a aba vira "Explorar", com Notícias, Fotos e Áudio.
 
 ### 3.0.1 — 2026-12-19
 - Verificar atualização volta a funcionar: a consulta de versão era bloqueada e o app dizia "versão mais recente" mesmo com versão nova (corrigido também no servidor, então quem está na 2.9 já enxerga as novas).

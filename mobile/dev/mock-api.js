@@ -1,4 +1,19 @@
 // Dados de exemplo para ver e ajustar a interface no navegador (sem celular, sem Telegram).
+// Armazenamento de downloads em memória (no celular é o plugin nativo `Downloads`).
+if (typeof window !== 'undefined') {
+  const files = new Map();
+  window.__lecternDlBackend = {
+    dir: async () => ({ path: '/mock' }),
+    write: async ({ name, offset, data }) => { const b = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); const cur = (files.get(name) || new Uint8Array(0)).slice(0, offset); const out = new Uint8Array(offset + b.length); out.set(cur); out.set(b, offset); files.set(name, out); return { size: out.length }; },
+    read: async ({ name, offset, length }) => { const b = (files.get(name) || new Uint8Array(0)).subarray(offset, offset + length); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return { data: btoa(s), size: (files.get(name) || []).length }; },
+    stat: async ({ name }) => ({ exists: files.has(name), size: files.has(name) ? files.get(name).length : 0 }),
+    remove: async ({ name }) => { files.delete(name); },
+    list: async () => ({ files: [...files].map(([name, b]) => ({ name, size: b.length })) }),
+    space: async () => ({ free: 18.4 * 1024 ** 3, total: 64 * 1024 ** 3 }),
+    keep: async () => {},
+    url: (name) => URL.createObjectURL(new Blob([files.get(name) || new Uint8Array(0)], { type: 'video/mp4' })),
+  };
+}
 // Uso: `npm run dev:ui` e abrir http://localhost:5173/dev/
 const base = { index: true, hidden: false, library: false, hasIndex: false, isGroup: false };
 const courses = [
@@ -9,6 +24,8 @@ const courses = [
   { ...base, id: '5', title: 'MM HD', count: 10932, kind: 'movie', library: true },
   { ...base, id: '6', title: 'TrailersBR | Filmes e Séries', count: 54, kind: 'video', library: true },
   { ...base, id: '9', title: 'Quadrinhos Marvel PT', count: 0, kind: 'comic', index: false },
+  { ...base, id: '20', title: 'g1 Notícias', count: 0, kind: 'news', index: false },
+  { ...base, id: '21', title: 'Tecnoblog', count: 0, kind: 'news', index: false },
   { ...base, id: '7', title: 'Promos Tech - Cupons e ofertas', index: false, kind: null, count: 0 },
   { ...base, id: '8', title: 'Telegram Brasil', index: false, kind: null, count: 0 },
 ];
@@ -91,7 +108,26 @@ window.api = {
   setComicPage: async (cid, id, page) => { comicProg[String(id)] = { page, at: Date.now() }; return true; },
   state: async () => ({ base: '/sw-video', hasCredentials: !location.search.includes('login'), hasSession: true, settings, sync, library: {} }),
   init: async () => true,
+  syncSummary: async () => ({ courses: 0, comics: 0 }),
+  syncRefreshVerified: async () => false,
   me: async () => ({ name: 'Wanderson Alves', username: 'wander_alvess' }),
+  getPhone: async () => '',
+  // Downloads de exemplo: 3 MB em pedaços de 512 KB, ~1 s por pedaço.
+  mediaInfo: async () => ({ size: 3 * 1024 * 1024, mime: 'video/mp4' }),
+  downloadChunks: async function* (cid, id, from = 0) {
+    const size = 3 * 1024 * 1024, CH = 512 * 1024;
+    for (let i = from; i * CH < size; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      yield { i, buf: new Uint8Array(Math.min(CH, size - i * CH)), size, chunk: CH };
+    }
+  },
+  getFeedPage: async (cid, o = {}) => {
+    const now = Math.floor(Date.now() / 1000), off = Number(o.offsetId) || 0;
+    const mk = (i) => ({ id: 1000 - i, courseId: cid, date: now - i * 2400 - (cid === '21' ? 900 : 0), title: (cid === '20' ? 'Governo anuncia novo pacote de medidas para o setor ' : 'Novo celular dobrável chega ao Brasil com preço inicial ') + (i + 1), body: 'Texto completo da notícia número ' + (i + 1) + '.\nMais detalhes em https://exemplo.com/materia/' + i, summary: 'Resumo curto da notícia número ' + (i + 1) + ', com duas linhas de texto para mostrar o corte.', links: ['https://exemplo.com/materia/' + i], host: 'exemplo.com', hasPhoto: i % 2 === 0, hasVideo: false, views: 100, group: '' });
+    const start = off ? 1000 - off + 1 : 0, items = Array.from({ length: 6 }, (_, k) => mk(start + k));
+    return { items, nextOffset: items[items.length - 1].id, done: start >= 12 };
+  },
+  getFeedPhoto: async () => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 640, 360); gr.addColorStop(0, '#4251DD'); gr.addColorStop(1, '#0B0C10'); g.fillStyle = gr; g.fillRect(0, 0, 640, 360); const b = await new Promise((r) => c.toBlob(r, 'image/jpeg')); return new Uint8Array(await b.arrayBuffer()); },
   listCourses: async () => courses,
   getProgress: async () => ({
     progress: { 1: { 10: { pos: 300, dur: 600 }, 11: { pos: 600, dur: 600, done: true } }, 3: { 1: { pos: 100, dur: 1300 } } },

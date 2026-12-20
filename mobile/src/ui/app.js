@@ -1,9 +1,16 @@
+import { SW_BASE } from '../adapters/swbase.js';
 import { mt } from './i18n-mobile.js';
 import { tmdbInfo, tmdbGenres, enrich, showName, loadTv, CERTS } from './tmdb.js';
 import { icons } from './icons.js';
 import { openComics } from './comics.js';
+import { newsHtml, newsBind, newsLoad, newsClose, newsTop, newsState, ago } from './news.js';
+import { photosHtml, photosBind, photosLoad, photosViewerClose, photosViewerOpen } from './photos.js';
+import { audioHtml, audioBind, audioLoad, audioSetup, audioPause, audioOnChange } from './audio.js';
 import { checkUpdate, currentVersion, canUpdateInApp, installUpdate, continueInstall, openInstallSettings } from './update.js';
 import { cacheSize, cacheClear, cacheByCourse, cacheClearCourse, fmtBytes } from './comic-cache.js';
+import { mcSize, mcCount, mcClear, mcLimitMb, mcSetLimitMb, LIMITS } from './media-cache.js';
+import { feedSavedSize, feedClearSaved } from './feed-store.js';
+import { dlInit, dlUiSetup, dlButton, dlRequest, dlGet, dlSupported, dlUrl, dlAll, dlRemove, dlRetry, dlDoneSize, dlBusy, dlSpace, dlWifiOnly, dlSetWifiOnly, dlOnChange } from './downloads.js';
 import { getCoverMode, setCoverMode, coverCount, coverClear, peekCover } from './comic-cover.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { App as CapApp } from '@capacitor/app';
@@ -28,7 +35,7 @@ const root = document.getElementById('app');
 const state = {
   hasTmdb: false,
   lessonFilter: { sort: 'new', lang: '', q: '', year: '', genre: '', cert: '' },
-  base: '/sw-video',
+  base: SW_BASE,
   lang: 'pt',
   settings: {},
   sync: {},
@@ -46,6 +53,8 @@ const state = {
   coursesQuery: '',
   libQuery: '',
   libKind: 'all',
+  kindPick: null,
+  seg: '',
   readingQuery: '',
   activeCourse: null,
   activeSection: null,
@@ -100,7 +109,7 @@ function avatarUrl(courseId, big = true) {
 
 async function loadData() {
   const [st, prog] = await Promise.all([api.state(), api.getProgress()]);
-  state.base = st.base || '/sw-video';
+  state.base = st.base || SW_BASE;
   state.hasTmdb = api.hasTmdb ? await api.hasTmdb() : false;
   state.favs = api.getFavorites ? await api.getFavorites() : {};
   state.favLessons = api.getFavoriteLessons ? await api.getFavoriteLessons() : [];
@@ -125,11 +134,17 @@ async function loadData() {
     console.warn('listCourses failed:', err);
     state.courses = [];
   }
+  dlInit(api); // retoma downloads pendentes (só na primeira vez)
 }
 
 async function boot() {
   const st = await api.state();
-  state.base = st.base || '/sw-video';
+  audioSetup({ base: st.base || SW_BASE, lang: (st.settings && st.settings.lang) || 'pt', t });
+  audioOnChange(() => { if (state.tab === 'news' && curSeg() === 'audio') exploreRefresh(); });
+  dlUiSetup(t);
+  let dlPaintT = null; // Armazenamento aberto: acompanha o progresso dos downloads
+  dlOnChange(() => { if (dlPaintT) return; dlPaintT = setTimeout(() => { dlPaintT = null; if (document.getElementById('store-group')) storageClear(''); }, 1000); });
+  state.base = st.base || SW_BASE;
   state.settings = st.settings || {};
   state.lang = state.settings.lang || 'pt';
 
@@ -388,6 +403,7 @@ function renderTabs() {
     ['home', icons.home(), t('m.nav.home')],
     ['courses', icons.video(), t('m.nav.courses')],
     ['reading', icons.reading(), t('m.nav.reading')],
+    ...(exploreSegs().length ? [['news', icons.news(), exploreSegs().length > 1 ? t('m.nav.explore') : t('m.nav.' + exploreSegs()[0])]] : []),
     ['libraries', icons.libraries(), t('m.nav.libraries')],
     ['account', icons.account(), t('m.nav.account')],
   ];
@@ -405,8 +421,14 @@ function renderTabs() {
 
 // O que conta como curso: canal com índice de curso OU marcado como biblioteca, que tenha vídeos
 // (count !== 0) e que a pessoa não tenha escondido. Todo o resto só aparece em Bibliotecas.
-function isShown(c) { return c.kind === 'comic' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
-function shownCourses() { return state.courses.filter(isShown); }
+const isFeed = (c) => ['news', 'deals', 'recipes', 'jobs'].includes(c.kind); // canais de texto
+function isShown(c) { return c.kind === 'comic' || isFeed(c) || c.kind === 'photos' || c.kind === 'audio' ? !c.hidden : (c.index === true && c.count !== 0 && !c.hidden); }
+function shownCourses() { return state.courses.filter((c) => isShown(c) && !isFeed(c) && c.kind !== 'photos' && c.kind !== 'audio'); }
+function shownPhotos() { return state.courses.filter((c) => c.kind === 'photos' && !c.hidden); }
+function shownAudio() { return state.courses.filter((c) => c.kind === 'audio' && !c.hidden); }
+// Seções da aba Explorar que têm canal: Notícias (e promoções), Fotos e Áudio.
+function exploreSegs() { return [...(shownNews().length ? ['news'] : []), ...(shownPhotos().length ? ['photos'] : []), ...(shownAudio().length ? ['audio'] : [])]; }
+function shownNews() { return state.courses.filter((c) => isFeed(c) && !c.hidden); }
 function shownVideos() { return shownCourses().filter((c) => c.kind !== 'comic'); }
 function shownComics() { return shownCourses().filter((c) => c.kind === 'comic'); }
 // Capas chegam pelo Service Worker. Logo após instalar/atualizar o app ele ainda não controla a página e
@@ -422,7 +444,7 @@ document.addEventListener('error', (e) => {
   setTimeout(() => { img.src = base + '?r=' + Date.now(); }, 900 * (tries + 1));
 }, true);
 
-const KINDS = ['course', 'movie', 'series', 'anime', 'video', 'comic'];
+const KINDS = ['course', 'movie', 'series', 'anime', 'video', 'sports', 'comic'];
 
 // Capa sem imagem: degradê estável (pelo título) com as iniciais, em vez de um bloco cinza liso.
 function hueOf(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
@@ -437,9 +459,9 @@ function coverInner(c) {
 // Palavra certa por tipo de canal: série/anime = episódio, vídeo = vídeo, o resto = aula.
 const unitSuffix = (c) => (c && (c.kind === 'series' || c.kind === 'anime') ? '.ep' : c && c.kind === 'video' ? '.vid' : '');
 const tk = (c, key, vars) => { const k = key + unitSuffix(c); const r = t(k, vars); return r === k ? t(key, vars) : r; };
-function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : c.kind === 'video' ? 'm.card.videos' : 'm.card.lessons'; }
+function countKey(c) { return c.kind === 'movie' ? 'm.card.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.card.episodes' : (c.kind === 'video' || c.kind === 'sports') ? 'm.card.videos' : 'm.card.lessons'; }
 // Texto do destaque da Início conforme o tipo do canal (filmes, episódios, vídeos ou aulas).
-function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : c.kind === 'video' ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
+function heroSubKey(c) { return c.kind === 'movie' ? 'm.home.heroSub.movies' : (c.kind === 'series' || c.kind === 'anime') ? 'm.home.heroSub.episodes' : (c.kind === 'video' || c.kind === 'sports') ? 'm.home.heroSub.videos' : 'm.home.heroSub'; }
 function metaOf(c, pct) { return pct > 0 ? `${pct}%` : (c.count ? t(countKey(c), { n: c.count }) : ''); }
 function agoText(ts) {
   if (!ts) return '';
@@ -590,6 +612,14 @@ function renderHome() {
       })()}
 
       ${(() => {
+        const top = newsTop(state.courses, 3);
+        if (!top.length) return '';
+        const nm = new Map(shownNews().map((c) => [c.id, c.title]));
+        return `<div class="m-sec-head"><h3 class="m-sec-title">${t('m.news.home')}</h3><button class="m-link" id="btn-home-news">${t('m.news.seeAll')}</button></div>
+          <div class="m-fav-list nw-home">${top.map((n) => `<div class="m-fav-row nw-home-row" data-home-news="${esc(n.courseId)}:${n.id}"><span class="m-fr-text"><b>${esc(n.title || n.summary)}</b><small>${esc(nm.get(n.courseId) || '')} · ${esc(ago(n.date, state.lang))}</small></span></div>`).join('')}</div>`;
+      })()}
+
+      ${(() => {
         if (!kinds.length) return `<div class="m-empty-guide"><h3>${t('m.home.emptyTitle')}</h3><ol><li>${t('m.home.empty1')}</li><li>${t('m.home.empty2')}</li><li>${t('m.home.empty3')}</li></ol></div>`;
         return kinds.map((k) => {
           // o que já está em "Continuar" / "Em andamento" não se repete aqui (a não ser que a seção ficasse vazia)
@@ -705,7 +735,8 @@ function renderCourses() {
 
 // Valor do seletor de tipo: o tipo atual do canal, ou "none" se não for nada disso.
 function selKind(c) {
-  if (c.kind === 'comic') return 'comic';
+  if (c.kind === 'comic') return c.reading === 'book' ? 'book' : 'comic';
+  if (isFeed(c) || c.kind === 'photos' || c.kind === 'audio') return c.kind;
   if (c.library && KINDS.includes(c.kind)) return c.kind;
   if (c.hasIndex && c.kind === 'course') return 'course';
   return 'none';
@@ -777,6 +808,27 @@ function hydrateReadingCovers() {
   });
 }
 
+// Painel para escolher o tipo do canal (no lugar do seletor do sistema).
+const KIND_ICON = { course: 'courses', movie: 'film', series: 'tv', anime: 'spark', video: 'video', sports: 'trophy', comic: 'reading', book: 'book', news: 'news', deals: 'tag', recipes: 'chef', jobs: 'briefcase', photos: 'image', audio: 'headphones', none: 'eyeoff' };
+const KIND_HUE = { course: 214, movie: 340, series: 262, anime: 300, video: 200, sports: 140, comic: 32, book: 24, news: 188, deals: 48, recipes: 18, jobs: 230, photos: 168, audio: 280, none: 220 };
+function kindSheet(all) {
+  const c = state.kindPick && all.find((x) => x.id === state.kindPick);
+  if (!c) return '';
+  const cur = selKind(c);
+  const opts = [...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio', 'none'];
+  return `<div class="ks" role="presentation"><div class="ks-back" data-ks-close></div>
+    <div class="ks-panel" role="dialog" aria-modal="true" aria-label="${esc(t('m.kind.pick'))}">
+      <div class="ks-grab"></div>
+      <h3 class="ks-title">${esc(c.title)}</h3><p class="ks-sub">${t('m.kind.pick')}</p>
+      <div class="ks-list">${opts.map((kk) => `
+        <button class="ks-opt${cur === kk ? ' on' : ''}" data-ks-pick="${kk}">
+          <i class="ks-ic" style="--h:${KIND_HUE[kk]}">${icons[KIND_ICON[kk]]()}</i>
+          <span class="ks-tx"><b>${t('m.kind.' + kk)}</b><small>${t('m.kd.' + kk)}</small></span>
+          <i class="ks-ck">${cur === kk ? icons.check() : ''}</i>
+        </button>`).join('')}</div>
+    </div></div>`;
+}
+
 function renderLibraries() {
   const q = state.libQuery.toLowerCase();
   const all = state.courses.slice();
@@ -786,7 +838,7 @@ function renderLibraries() {
     .filter((c) => (!q || c.title.toLowerCase().includes(q)) && matchKind(c))
     .sort((x, y) => (isShown(y) - isShown(x)) || x.title.localeCompare(y.title));
   const hiddenN = all.filter((c) => c.hidden).length;
-  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
+  const chipDefs = [['all', t('m.lib.all'), all.length], ...[...(all.some((c) => c.hasIndex) ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'sports', 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio'].map((k) => [k, t('m.kind.' + k), all.filter((c) => !c.hidden && selKind(c) === k).length]), ['hidden', t('m.lib.hiddenF'), hiddenN]].filter(([k, , n]) => k === 'all' || n > 0);
   return `
     <div class="m-page">
       <h1 class="m-title">${t('m.nav.libraries')}</h1>
@@ -798,7 +850,7 @@ function renderLibraries() {
         ${list.map((c) => {
           const status = channelStatus(c);
           const k = selKind(c);
-          const meta = [k !== 'none' ? t('m.kind.' + k) : '', c.count && k !== 'comic' ? t(countKey(c), { n: c.count }) : ''].filter(Boolean).join(' · ');
+          const meta = [k !== 'none' ? t('m.kind.' + k) : '', c.count && k !== 'comic' && k !== 'book' ? t(countKey(c), { n: c.count }) : ''].filter(Boolean).join(' · ');
           return `
             <div class="m-chan ${c.hidden ? 'is-hidden' : ''}">
               <div class="m-chan-top">
@@ -810,10 +862,7 @@ function renderLibraries() {
                 </div>
               </div>
               <div class="m-chan-actions">
-                <select class="m-select" data-kind-id="${esc(c.id)}" aria-label="${esc(c.title)}">
-                  ${[...(c.hasIndex ? ['course'] : []), 'movie', 'series', 'anime', 'video', 'comic', 'none'].map((kk) => `
-                    <option value="${kk}" ${k === kk ? 'selected' : ''}>${t('m.kind.' + kk)}</option>`).join('')}
-                </select>
+                <button class="m-kindbtn" data-kind-open="${esc(c.id)}" aria-haspopup="dialog"><span>${t('m.kind.' + k)}</span>${icons.chev()}</button>
                 <button class="m-icon-btn lib-hide${c.hidden ? ' on' : ''}" data-hide-id="${esc(c.id)}" data-hide-to="${c.hidden ? 'show' : 'hide'}" title="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}" aria-label="${t(c.hidden ? 'm.lib.show' : 'm.lib.hide')}">${icons.eye()}</button>
               </div>
             </div>
@@ -822,6 +871,7 @@ function renderLibraries() {
       </div>
       ${list.length ? '' : `<p class="m-muted" style="margin-top:20px">${t('m.lib.none')}</p>`}
     </div>
+    ${kindSheet(all)}
   `;
 }
 
@@ -831,6 +881,84 @@ function cacheListHtml() {
     const c = (state.courses || []).find((x) => String(x.id) === cid);
     return `<div class="m-cache-row"><span>${esc(c ? c.title : cid)}</span><small>${fmtBytes(size)}</small><button class="m-link" data-cache-course="${esc(cid)}">${t('m.cache.clearOne')}</button></div>`;
   }).join('');
+}
+
+// Armazenamento: quanto o Lectern guarda no aparelho, por tipo, com limpar e o limite do cache automático.
+function storageHtml() {
+  const dls = dlAll();
+  const dlDone = dls.filter((e) => e.st === 'done').length;
+  const rows = [
+    ...(dlSupported() ? [['downloads', t('m.store.downloads'), dlDoneSize(), t('m.store.downloadsHint', { n: dlDone })]] : []),
+    ['comics', t('m.store.comics'), cacheSize(), t('m.store.comicsHint')],
+    ['news', t('m.store.news'), mcSize('news'), t('m.store.newsHint', { n: mcCount('news') })],
+    ['photos', t('m.store.photos'), mcSize('photos'), t('m.store.photosHint', { n: mcCount('photos') })],
+    ['lists', t('m.store.lists'), feedSavedSize(), t('m.store.listsHint')],
+  ];
+  const total = rows.reduce((s, r) => s + r[2], 0);
+  const lim = mcLimitMb();
+  const autoUsed = mcSize('news') + mcSize('photos');
+  const pct = Math.min(100, Math.round(autoUsed / (lim * 1024 * 1024) * 100));
+  const COLORS = { downloads: 'var(--accent)', comics: '#e8a33d', news: '#3fb6c9', photos: '#5bbf7a', lists: '#9a7be0' };
+  const sw = (on) => `<button class="m-switch ${on ? 'on' : ''}" id="dl-wifi" role="switch" aria-checked="${on ? 'true' : 'false'}"></button>`;
+  return `
+    ${settingRow(t('m.store.total', { size: fmtBytes(total) }), `${t('m.store.totalHint')}${dlSupported() ? ` <span id="store-free"></span>` : ''}`, `<button id="btn-store-all" class="m-btn secondary sm" ${total ? '' : 'disabled'}>${t('m.store.clearAll')}</button>`)}
+    ${total ? `<div class="acc-pad"><div class="m-store-bar">${rows.filter((r) => r[2]).map(([k, , size]) => `<i style="width:${Math.max(1, size / total * 100).toFixed(1)}%;background:${COLORS[k]}"></i>`).join('')}</div></div>` : ''}
+    ${rows.map(([k, label, size, hint]) => settingRow(`<span style="color:${COLORS[k]}">●</span> ${esc(label)} · <b>${fmtBytes(size)}</b>`, esc(hint), `<button class="m-link" data-store-clear="${k}" ${size ? '' : 'disabled'}>${t('m.cache.clearOne')}</button>`)).join('')}
+    ${dlSupported() ? settingRow(t('m.dl.wifiOnly'), t('m.dl.wifiOnlyHint'), sw(dlWifiOnly())) : ''}
+    ${dls.length ? `<div class="acc-pad" id="dl-list">${downloadsListHtml(dls)}</div>` : ''}
+    ${cacheSize() ? `<div class="acc-pad"><div class="m-dl-head">${t('m.store.comics')}</div></div><div id="cache-list" class="acc-list">${cacheListHtml()}</div>` : ''}
+    ${settingRow(t('m.store.limit'), t('m.store.limitHint', { used: fmtBytes(autoUsed), pct }), `<div class="m-seg m-seg-inline" role="group">${LIMITS.map((mb) => `<button class="${lim === mb ? 'active' : ''}" data-store-limit="${mb}">${mb >= 1024 ? mb / 1024 + ' GB' : mb + ' MB'}</button>`).join('')}</div>`)}`;
+}
+
+// Baixados: em andamento primeiro, depois agrupados por canal, com apagar um a um e "apagar já assistidos".
+function downloadsListHtml(dls) {
+  const busy = dls.filter((e) => e.st !== 'done').sort((a, b) => a.at - b.at);
+  const done = dls.filter((e) => e.st === 'done');
+  const watched = done.filter((e) => e.kind === 'video' && state.progress[e.cid] && state.progress[e.cid][e.id] && state.progress[e.cid][e.id].done);
+  const stTxt = (e) => {
+    const pct = e.size ? Math.floor((e.got || 0) / e.size * 100) : 0;
+    if (e.st === 'run') return t('m.dl.running', { pct }) + (e.size ? ` · ${fmtBytes(e.got || 0)} / ${fmtBytes(e.size)}` : '');
+    if (e.st === 'wait') return t('m.dl.waitWifi');
+    if (e.st === 'err') return t('m.dl.error') + (e.err === 'space' ? ' · ' + t('m.dl.noSpace') : e.err ? ' · ' + e.err : '');
+    return t('m.dl.queued');
+  };
+  const row = (e, sub, bar) => `<div class="m-dl-row"><div><b>${esc(e.title || '#' + e.id)}</b><small>${sub}</small>${bar ? `<div class="m-dl-bar"><i style="width:${e.size ? Math.floor((e.got || 0) / e.size * 100) : 0}%"></i></div>` : ''}</div>${e.st === 'err' ? `<button class="m-link" data-dl-retry="${esc(e.cid + ':' + e.id)}">${t('m.player.retry')}</button>` : ''}<button class="m-link" data-dl-del="${esc(e.cid + ':' + e.id)}">${e.st === 'done' ? t('m.dl.delete') : t('m.dl.cancel')}</button></div>`;
+  const groups = new Map();
+  done.sort((a, b) => b.at - a.at).forEach((e) => { const g = e.course || '—'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(e); });
+  return `
+    ${busy.length ? `<div class="m-dl-head">${t('m.dl.inProgress', { n: busy.length })}</div>${busy.map((e) => row(e, esc(stTxt(e)), e.st === 'run' || e.got)).join('')}` : ''}
+    ${[...groups].map(([g, list]) => `<div class="m-dl-head">${esc(g)} · ${fmtBytes(list.reduce((s, e) => s + (e.size || 0), 0))}</div>${list.map((e) => row(e, `${fmtBytes(e.size || 0)}${e.kind === 'audio' ? ' · ' + t('m.dl.audio') : ''}`, false)).join('')}`).join('')}
+    ${watched.length ? `<button class="m-btn secondary sm" id="dl-del-watched" style="margin-top:10px">${t('m.dl.delWatched', { n: watched.length, size: fmtBytes(watched.reduce((s, e) => s + (e.size || 0), 0)) })}</button>` : ''}`;
+}
+
+async function storageClear(kind) {
+  if (kind === 'downloads' || kind === 'all') await dlRemove(dlAll().map((e) => e.cid + ':' + e.id));
+  if (kind === 'comics' || kind === 'all') await cacheClear();
+  if (kind === 'news' || kind === 'all') await mcClear('news');
+  if (kind === 'photos' || kind === 'all') await mcClear('photos');
+  if (kind === 'lists' || kind === 'all') await feedClearSaved();
+  const g = document.getElementById('store-group');
+  if (g) { g.innerHTML = storageHtml(); bindStorage(); }
+}
+
+function bindStorage() {
+  document.querySelectorAll('[data-cache-course]').forEach((b) => b.addEventListener('click', async () => {
+    await cacheClearCourse(b.dataset.cacheCourse);
+    storageClear('');
+  }));
+  document.querySelectorAll('[data-store-clear]').forEach((b) => { b.onclick = () => { if (b.dataset.storeClear === 'downloads' && !confirm(t('m.dl.confirmAll'))) return; storageClear(b.dataset.storeClear); }; });
+  document.querySelectorAll('[data-dl-del]').forEach((b) => { b.onclick = async () => { await dlRemove(b.dataset.dlDel); storageClear(''); }; });
+  document.querySelectorAll('[data-dl-retry]').forEach((b) => { b.onclick = () => dlRetry(b.dataset.dlRetry); });
+  document.getElementById('dl-del-watched')?.addEventListener('click', async () => {
+    const keys = dlAll().filter((e) => e.st === 'done' && e.kind === 'video' && state.progress[e.cid] && state.progress[e.cid][e.id] && state.progress[e.cid][e.id].done).map((e) => e.cid + ':' + e.id);
+    if (keys.length && confirm(t('m.dl.confirmWatched', { n: keys.length }))) { await dlRemove(keys); storageClear(''); }
+  });
+  const wifi = document.getElementById('dl-wifi');
+  if (wifi) wifi.onclick = () => { dlSetWifiOnly(!dlWifiOnly()); storageClear(''); };
+  const free = document.getElementById('store-free');
+  if (free) dlSpace().then((s) => { if (s && s.free != null) free.textContent = t('m.store.free', { size: fmtBytes(s.free) }); });
+  document.getElementById('btn-store-all')?.addEventListener('click', () => { if (confirm(t('m.store.confirmAll'))) storageClear('all'); });
+  document.querySelectorAll('[data-store-limit]').forEach((b) => { b.onclick = async () => { await mcSetLimitMb(Number(b.dataset.storeLimit)); storageClear(''); }; });
 }
 
 function renderAccount() {
@@ -910,11 +1038,8 @@ function renderAccount() {
         <div class="acc-inline"><input id="tmdb-key" class="m-input" type="password" autocomplete="off" placeholder="${t('m.tmdb.placeholder')}"><button id="btn-tmdb-save" class="m-btn secondary sm">${t('m.tmdb.save')}</button></div>
       </div>
 
-      <div class="m-sec-label">${t('m.cache.title')}</div>
-      <div class="m-group">
-        ${settingRow('', `<span id="cache-info">${t('m.cache.hint', { size: fmtBytes(cacheSize()) })}</span>`, `<button id="btn-cache-clear" class="m-btn secondary sm">${t('m.cache.clear')}</button>`)}
-        <div id="cache-list" class="acc-list">${cacheListHtml()}</div>
-      </div>
+      <div class="m-sec-label">${t('m.store.title')}</div>
+      <div class="m-group" id="store-group">${storageHtml()}</div>
 
       <div class="m-sec-label">${t('m.covers.title')}</div>
       <div class="m-group">
@@ -1044,7 +1169,8 @@ function renderCourseDetail() {
   if (state.lessonFav) visible = visible.filter((l) => isFav('l:' + c.id + ':' + l.id));
   const pmap = state.progress[c.id] || {};
   const lst = state.lessonStatus || '';
-  if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
+  if (lst === 'dl') visible = visible.filter((l) => dlGet(c.id, l.id));
+  else if (lst) visible = visible.filter((l) => { const p = pmap[l.id]; return lst === 'done' ? !!(p && p.done) : lst === 'inprog' ? !!(p && !p.done && p.pos > 0) : !(p && (p.done || p.pos > 0)); });
   const f = state.lessonFilter;
   // gêneros do TMDB, sem repetir os que já aparecem como seções (abas) do canal
   const secNorm = new Set(sections.map(norm));
@@ -1063,6 +1189,7 @@ function renderCourseDetail() {
     visible.sort(by[f.sort] || by.new);
   }
   const total = visible.length;
+  state.dlAllList = visible; // "Baixar todos" vale para a lista filtrada inteira, não só a página mostrada
   visible = visible.slice(0, state.lessonsShown || 200);
   state._visible = isFilm && state.hasTmdb ? visible : [];
   const pct = coursePct(c.id);
@@ -1103,7 +1230,7 @@ function renderCourseDetail() {
           <input id="l-search" class="m-input" placeholder="${t('m.course.search')}" value="${esc(state.lessonsQuery || '')}">
           <button class="m-sq-btn ${state.lessonFav ? 'active' : ''}" id="l-favs" aria-label="${esc(t('m.fav.only'))}" aria-pressed="${!!state.lessonFav}">${FAV_ICON}</button>
         </div>
-        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen']].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${tk(c, k)}</button>`).join('')}</div>
+        <div class="m-chips m-lstat">${[['', 'm.lf.all'], ['inprog', 'm.lf.inprog'], ['done', 'm.lf.done'], ['unseen', 'm.lf.unseen'], ...(dlSupported() && (lst === 'dl' || state.lessons.some((l) => dlGet(c.id, l.id))) ? [['dl', 'm.lf.dl']] : [])].map(([v, k]) => `<button class="m-chip ${lst === v ? 'active' : ''}" data-lstatus="${v}">${tk(c, k)}</button>`).join('')}${dlSupported() && visible.length > 1 ? `<button class="m-chip m-dl-all" id="btn-dl-all">${icons.download()} ${t('m.dl.all')}</button>` : ''}</div>
         ${isFilm ? `<div class="m-filters">
           <select class="m-input" data-lf="sort" aria-label="${t('m.filter.sort')}">${[['new', 'm.filter.new'], ['old', 'm.filter.old'], ['az', 'm.filter.az'], ['year', 'm.filter.year'], ...(state.hasTmdb ? [['rate', 'm.filter.rate']] : []), ['dur', 'm.filter.dur'], ['size', 'm.filter.size']].map(([v, k]) => `<option value="${v}" ${f.sort === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
           <select class="m-input" data-lf="lang"><option value="">${t('m.filter.lang')}</option><option value="dub" ${f.lang === 'dub' ? 'selected' : ''}>${t('m.filter.dub')}</option><option value="leg" ${f.lang === 'leg' ? 'selected' : ''}>${t('m.filter.leg')}</option></select>
@@ -1142,6 +1269,7 @@ function renderCourseDetail() {
                     ${p?.done ? `<span class="m-done-badge">${icons.check()} ${t('m.course.done')}</span>` : p?.pos ? `<span>${t('m.course.stoppedAt', { time: fmtTime(p.pos) })}</span>` : ''}
                   </div>
                 </div>
+                ${dlButton({ cid: c.id, id: l.id, kind: 'video', title: l.title, course: c.title, size: l.size })}
                 <button class="m-icon-btn m-info-btn" data-info-lesson="${l.id}" aria-label="${t('m.info.open')}">${icons.info()}</button>
                 ${favBtn('l:' + c.id + ':' + l.id)}
               </div>
@@ -1169,7 +1297,8 @@ function renderPlayer() {
   const c = state.activeCourse;
   const idx = state.lessons.findIndex((x) => x.id === l.id);
   const next = idx >= 0 && idx + 1 < state.lessons.length ? state.lessons[idx + 1] : null;
-  const src = `${state.base}/v/${encodeURIComponent(c.id)}/${encodeURIComponent(l.id)}`;
+  // Baixado: toca o arquivo do aparelho (abre na hora, sem internet); senão, o streaming do Telegram.
+  const src = dlUrl(c.id, l.id) || `${state.base}/v/${encodeURIComponent(c.id)}/${encodeURIComponent(l.id)}`;
 
   root.innerHTML = `
     <div class="m-player">
@@ -1489,7 +1618,7 @@ async function checkUpdateNow() {
 function refreshUpdateMsg() { const el = document.getElementById('upd-msg'); if (el) el.textContent = state.updMsg || ''; }
 
 function render() {
-  if (state.playerLesson) return renderPlayer();
+  if (state.playerLesson) { audioPause(); return renderPlayer(); }
   if (state.activeCourse) {
     const html = renderCourseDetail();
     const hero = root.querySelector('.m-detail-hero');
@@ -1508,6 +1637,7 @@ function render() {
   if (state.tab === 'home') body = renderHome();
   else if (state.tab === 'courses') body = renderCourses();
   else if (state.tab === 'reading') body = renderReading();
+  else if (state.tab === 'news') body = renderExplore();
   else if (state.tab === 'libraries') body = renderLibraries();
   else body = renderAccount();
 
@@ -1519,6 +1649,40 @@ function render() {
   bindMainEvents();
   if (state.tab === 'home') state._markShown = true;
   if (state.tab === 'reading') hydrateReadingCovers();
+  if (state.tab === 'news') {
+    const seg = curSeg();
+    document.querySelectorAll('[data-seg]').forEach((el) => { el.onclick = () => { state.seg = el.dataset.seg; render(); loadSeg({}); }; });
+    if (seg === 'news') newsBind(root, { api, onChange: render, onOpen: (k) => { if (k === 'more') loadNews({ more: true }); else if (k === 'refresh') loadNews({ force: true }); else render(); } });
+    else if (seg === 'photos') photosBind(root, { api, courses: state.courses, onChange: render, onAction: (k) => { if (String(k).startsWith('toast:')) { const m = k.slice(6); if (m) { const h = document.createElement('div'); h.className = 'ph-toast'; h.textContent = m[0] === '!' ? t('m.ph.fail') + ' (' + m.slice(1) + ')' : t(m); document.body.appendChild(h); setTimeout(() => h.remove(), 2200); } } else loadSeg({ more: k === 'more', force: k === 'refresh' }); } });
+    else if (seg === 'audio') audioBind(root, { courses: state.courses, t, lang: state.lang, onChange: render, onAction: (k) => loadSeg({ more: k === 'more', force: k === 'refresh' }) });
+    if (entering) loadSeg({});
+  } else if (state.tab === 'home' && shownNews().length && !state._newsHome) { state._newsHome = true; loadNews({}); }
+}
+
+// Seção atual da aba Explorar (a primeira que tiver canal, se a escolhida sumiu).
+function curSeg() { const segs = exploreSegs(); return segs.includes(state.seg) ? state.seg : segs[0] || 'news'; }
+function segBar() {
+  const segs = exploreSegs();
+  if (segs.length < 2) return '';
+  const cur = curSeg();
+  return `<div class="ex-seg" role="tablist">${segs.map((x) => `<button role="tab" aria-selected="${cur === x}" class="${cur === x ? 'on' : ''}" data-seg="${x}">${t('m.nav.' + x)}</button>`).join('')}</div>`;
+}
+function renderExplore() {
+  const seg = curSeg(), topbar = segBar();
+  if (seg === 'photos') return photosHtml({ courses: state.courses, t, topbar });
+  if (seg === 'audio') return audioHtml({ courses: state.courses, t, topbar });
+  return newsHtml({ courses: state.courses, lang: state.lang, t, topbar });
+}
+function exploreRefresh() { if (state.tab === 'news' && !state.activeCourse && !state.playerLesson) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
+function loadSeg(o) {
+  const seg = curSeg(), onChange = exploreRefresh;
+  if (seg === 'photos') return photosLoad({ api, courses: state.courses, ...o, onChange });
+  if (seg === 'audio') return audioLoad({ api, courses: state.courses, ...o, onChange });
+  return loadNews(o);
+}
+
+function loadNews(o) {
+  return newsLoad({ api, courses: state.courses, ...o, onChange: () => { if ((state.tab === 'news' || state.tab === 'home') && !state.activeCourse && !state.playerLesson) { const y = window.scrollY; render(); window.scrollTo(0, y); } } });
 }
 
 function bindMainEvents() {
@@ -1601,6 +1765,8 @@ function bindMainEvents() {
   });
 
   { const el = document.getElementById('r-search'); if (el) el.oninput = (e) => { state.readingQuery = e.target.value; render(); }; }
+  document.getElementById('btn-home-news')?.addEventListener('click', () => { state.tab = 'news'; render(); });
+  document.querySelectorAll('[data-home-news]').forEach((el) => { el.onclick = () => { newsState.open = el.dataset.homeNews; state.tab = 'news'; render(); }; });
   document.getElementById('btn-go-libs')?.addEventListener('click', () => { state.tab = 'libraries'; render(); });
   { const el = document.getElementById('lib-search'); if (el) el.oninput = (e) => { state.libQuery = e.target.value; render(); }; }
   document.querySelectorAll('[data-see-kind]').forEach((el) => {
@@ -1616,11 +1782,18 @@ function bindMainEvents() {
       render();
     };
   });
-  document.querySelectorAll('[data-kind-id]').forEach((el) => {
-    el.onchange = async () => {
-      await api.setKind(el.dataset.kindId, el.value);
-      state.courses = await api.listCourses();
-      if (state.kindFilter !== 'all' && !videoKindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+  document.querySelectorAll('[data-kind-open]').forEach((el) => { el.onclick = () => { state.kindPick = el.dataset.kindOpen; render(); }; });
+  document.querySelectorAll('[data-ks-close]').forEach((el) => { el.onclick = () => { state.kindPick = null; render(); }; });
+  document.querySelectorAll('[data-ks-pick]').forEach((el) => {
+    el.onclick = async () => {
+      const id = state.kindPick;
+      state.kindPick = null;
+      if (id && el.dataset.ksPick !== selKind(state.courses.find((x) => x.id === id) || {})) {
+        await api.setKind(id, el.dataset.ksPick);
+        state.courses = await api.listCourses();
+        state._newsHome = false; // o feed do Início recarrega com a nova lista de canais
+        if (state.kindFilter !== 'all' && !videoKindsPresent().includes(state.kindFilter)) state.kindFilter = 'all';
+      }
       render();
     };
   });
@@ -1754,20 +1927,7 @@ function bindMainEvents() {
     state.hasTmdb = await api.setTmdbKey(v);
     render();
   });
-  document.querySelectorAll('[data-cache-course]').forEach((b) => b.addEventListener('click', async () => {
-    await cacheClearCourse(b.dataset.cacheCourse);
-    const info = document.getElementById('cache-info');
-    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(cacheSize()) });
-    const list = document.getElementById('cache-list');
-    if (list) { list.innerHTML = cacheListHtml(); }
-    render();
-  }));
-  document.getElementById('btn-cache-clear')?.addEventListener('click', async () => {
-    await cacheClear();
-    const list = document.getElementById('cache-list'); if (list) list.innerHTML = '';
-    const info = document.getElementById('cache-info');
-    if (info) info.textContent = t('m.cache.hint', { size: fmtBytes(0) });
-  });
+  bindStorage();
   document.querySelectorAll('[data-cover-mode]').forEach((el) => { el.onclick = () => { setCoverMode(el.dataset.coverMode); render(); }; });
   document.getElementById('btn-covers-clear')?.addEventListener('click', async () => {
     await coverClear();
@@ -1817,6 +1977,14 @@ function bindCourseDetail() {
       render();
     };
   });
+  document.getElementById('btn-dl-all')?.addEventListener('click', () => {
+    const c = state.activeCourse;
+    const items = (state.dlAllList || []).filter((l) => { const e = dlGet(c.id, l.id); return !e || e.st === 'err'; })
+      .map((l) => ({ cid: c.id, id: l.id, kind: 'video', title: l.title, course: c.title, size: l.size }));
+    if (!items.length) { alert(t('m.dl.allHave')); return; }
+    const size = items.reduce((s, it) => s + (Number(it.size) || 0), 0);
+    if (confirm(t('m.dl.allAsk', { n: items.length, size: fmtBytes(size) }))) dlRequest(items);
+  });
   document.querySelectorAll('[data-info-lesson]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); const l = state.lessons.find((x) => x.id === Number(el.dataset.infoLesson)); if (l) openInfo(state.activeCourse, l); };
   });
@@ -1839,6 +2007,9 @@ function goBack() {
   if (closeSheet()) return true;
   const press = (s) => { const el = q(s); if (el) { el.click(); return true; } return false; };
   if (press('#p-back') || press('#cr-close') || press('#cr-series-back') || press('#cr-back')) return true;
+  if (state.kindPick) { state.kindPick = null; render(); return true; }
+  if (state.tab === 'news' && photosViewerOpen()) { photosViewerClose(); render(); return true; }
+  if (state.tab === 'news' && newsClose()) { render(); return true; }
   if (state.onboard > 0 && press('#ob-back')) return true;
   if (q('#l-btn') && state.loginStep === 1) { state.loginStep = 0; state.loginErr = ''; renderLogin(); return true; } // login: chaves → conta
   if (q('#l-btn') && state.loginStep >= 2 && !state.loginBusy) return true; // já pedindo telefone/código: não sai do app por engano

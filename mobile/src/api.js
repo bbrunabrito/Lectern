@@ -1,6 +1,7 @@
 import { TelegramService } from '../../core/telegram.js';
 import { SyncService } from '../../core/sync.js';
 import { MobileStorage } from './adapters/storage.js';
+import { SW_BASE } from './adapters/swbase.js';
 
 const DRIVE_UNAVAILABLE = () => Promise.reject(new Error('Google Drive indisponível no celular'));
 
@@ -15,7 +16,7 @@ export function createMobileApi() {
 
   const api = {
     state: async () => ({
-      base: '/sw-video',
+      base: SW_BASE,
       hasCredentials: !!(store.getSecret('apiId') && store.getSecret('apiHash')),
       hasSession: !!store.getSecret('session'),
       settings: store.data.settings,
@@ -60,6 +61,11 @@ export function createMobileApi() {
     setHidden: async (courseId, on) => store.setHidden(courseId, !!on),
     getComics: (courseId) => tg.getComics(courseId),
     getComicsPage: (courseId, opts) => tg.getComicsPage(courseId, opts),
+    getFeedPage: (courseId, opts) => tg.getFeedPage(courseId, opts),
+    getFeedPhoto: (courseId, msgId) => tg.getFeedPhoto(courseId, msgId),
+    getPhotoBytes: (courseId, msgId, big) => tg.getPhotoBytes(courseId, msgId, !!big),
+    getPhotosPage: (courseId, opts) => tg.getPhotosPage(courseId, opts),
+    getAudioPage: (courseId, opts) => tg.getAudioPage(courseId, opts),
     getComicFile: (courseId, msgId, format, onProgress) => tg.getComicFile(courseId, msgId, format === 'cbr' ? 'raw' : format, onProgress),
     getComicRange: (courseId, msgId, offset, length) => tg.getComicRange(courseId, msgId, offset, length),
     getFavorites: async () => Object.fromEntries(Object.entries(store.data.favorites || {}).filter(([, v]) => v.on).map(([k]) => [k, 1])),
@@ -95,6 +101,8 @@ export function createMobileApi() {
     getLessons: (courseId, refresh, onPartial, shouldStop) => tg.getLessons(courseId, { refresh: !!refresh, onPartial, shouldStop }),
     getMaterials: (courseId) => tg.getMaterials(courseId),
     prefetch: (courseId, lessonId) => tg.prefetch(courseId, lessonId),
+    mediaInfo: (courseId, msgId) => tg.getMediaInfo(courseId, msgId),
+    downloadChunks: (courseId, msgId, fromChunk) => tg.downloadChunks(courseId, msgId, fromChunk),
     getProgress: async () => store.getProgress(),
     dismissCourse: async (courseId) => store.dismissCourse(courseId),
     setProgress: async (courseId, lessonId, patch) => store.setProgress(courseId, lessonId, patch),

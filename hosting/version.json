@@ -1,13 +1,13 @@
 {
-  "versionCode": 13,
-  "versionName": "3.0.1",
-  "url": "https://github.com/wanderalvess/Lectern-fork/releases/latest",
-  "notes": "Correções na atualização: o aviso de nova versão volta a aparecer, some depois de atualizar e mostra o erro quando não dá para consultar. Na 3.0 veio o visual novo.",
-  "desktop": {
-    "version": "1.2.0",
-    "url": "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.2.0",
-    "notes": "Visual novo (Aurora): sidebar de vidro, botões novos e Início com destaque grande e prateleiras; telefone do Telegram salvo na conta e tela de conta completa."
-  },
-  "apk": "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
-  "sha256": "3b1eb26d8a23e8f86f21c55a14932781a3e75941bb1fdaca10b8af98ce02ca1c"
+    "versionCode":  16,
+    "versionName":  "3.3.0",
+    "url":  "https://github.com/wanderalvess/Lectern-fork/releases/latest",
+    "notes":  "Baixe vídeos e áudios para ver offline (e Baixar todos); nova seção Armazenamento nos Ajustes; notícias, fotos e listas do Explorar ficam salvas no aparelho.",
+    "desktop":  {
+                    "version":  "1.3.0",
+                    "url":  "https://github.com/wanderalvess/Lectern-fork/releases/tag/desktop-v1.3.0",
+                    "notes":  "Nova tela Explorar (notícias, fotos e áudio dos seus canais), tipos de canal Receitas e Vagas e seletor de tipo na Biblioteca."
+                },
+    "apk":  "https://github.com/wanderalvess/Lectern-fork/releases/latest/download/Lectern.apk",
+    "sha256":  "0cea944c4e65024d20cca752c386b38c51dce9d931b812193efdc981d62322d5"
 }

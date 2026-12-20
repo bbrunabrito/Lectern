@@ -1,5 +1,7 @@
 // Ponte entre o Service Worker (que atende o <video>) e o GramJS rodando na página.
 // O SW recebe `Range: bytes=a-b`, pede os bytes aqui e devolve 206 ao <video>.
+// Itens baixados (ui/downloads.js) são lidos do arquivo do aparelho em vez do Telegram.
+import { dlLocal, dlRead } from '../ui/downloads.js';
 
 // Atende um pedido de Range do Service Worker como um stream: manda o cabeçalho (`head`) e
 // depois um pedaço por `pull` do SW (contrapressão), até o fim do intervalo ou `cancel`.
@@ -39,12 +41,17 @@ async function serveRange(tg, port, courseId, lessonId, range) {
   };
 
   try {
-    const msg = await tg.getMessage(courseId, lessonId);
-    const doc = msg && msg.media && msg.media.document;
-    if (!doc) return port.postMessage({ type: 'head', ok: false, status: 404, error: 'Media not found' });
-
-    const total = Number(doc.size);
-    tg.prefetchHead(courseId, lessonId, undefined, total);
+    // Baixado no aparelho: lê do arquivo (abre na hora e funciona sem internet; nem consulta o Telegram).
+    const local = dlLocal(courseId, lessonId);
+    let total, mime;
+    if (local) { total = Number(local.size); mime = local.mime; }
+    else {
+      const msg = await tg.getMessage(courseId, lessonId);
+      const doc = msg && msg.media && msg.media.document;
+      if (!doc) return port.postMessage({ type: 'head', ok: false, status: 404, error: 'Media not found' });
+      total = Number(doc.size); mime = doc.mimeType;
+      tg.prefetchHead(courseId, lessonId, undefined, total);
+    }
     const match = /bytes=(\d*)-(\d*)/.exec(range || '');
     let start = match && match[1] ? parseInt(match[1], 10) : 0;
     let end = match && match[2] ? parseInt(match[2], 10) : total - 1;
@@ -60,13 +67,13 @@ async function serveRange(tg, port, courseId, lessonId, range) {
       return port.postMessage({ type: 'head', ok: false, status: 416, error: 'Range Not Satisfiable' });
     }
 
-    it = tg.streamRange(courseId, lessonId, start, end)[Symbol.asyncIterator]();
+    it = (local ? dlRead(local, start, end) : tg.streamRange(courseId, lessonId, start, end))[Symbol.asyncIterator]();
     port.postMessage({
       type: 'head',
       ok: true,
       status: 206,
       headers: {
-        'Content-Type': doc.mimeType && doc.mimeType.startsWith('video/') ? doc.mimeType : 'video/mp4',
+        'Content-Type': mime && /^(video|audio)\//.test(mime) ? mime : 'video/mp4',
         'Accept-Ranges': 'bytes',
         'Content-Length': String(end - start + 1),
         'Content-Range': `bytes ${start}-${end}/${total}`,

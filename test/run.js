@@ -5,7 +5,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic } = require('../core/lessons');
+const { cleanTitle, sortLessons, messageToLesson, comicFormat, messageToComic, messageToNews, messageToAudio, messageToPhoto } = require('../core/lessons');
 const { Store } = require('../src/store');
 const { TelegramService, REQ } = require('../src/telegram');
 const { createMediaServer } = require('../src/server');
@@ -69,6 +69,30 @@ function get(url, headers = {}) {
     assert.strictEqual(cleanTitle('', '', 'Aula 3'), 'Aula 3');
   });
 
+  await ok('messageToNews: título, resumo, links e foto; ignora mensagem de serviço', () => {
+    const text = '🔥 Governo anuncia novo pacote\nDetalhes do pacote em https://exemplo.com/a/b. Leia mais.';
+    const m = { id: 9, date: 100, message: text, views: 5, entities: [{ className: 'MessageEntityUrl', offset: text.indexOf('https'), length: 'https://exemplo.com/a/b.'.length }], media: { className: 'MessageMediaPhoto', photo: {} } };
+    const n = messageToNews(m, 'c');
+    assert.strictEqual(n.title, 'Governo anuncia novo pacote');
+    assert.deepStrictEqual(n.links, ['https://exemplo.com/a/b']);
+    assert.strictEqual(n.host, 'exemplo.com');
+    assert.strictEqual(n.hasPhoto, true);
+    assert.ok(n.summary.startsWith('Detalhes do pacote'));
+    assert.strictEqual(messageToNews({ id: 1, date: 1, message: '', action: {} }, 'c'), null);
+    assert.strictEqual(messageToNews({ id: 2, date: 1, message: '' }, 'c'), null);
+  });
+  await ok('messageToAudio e messageToPhoto: faixa, recado de voz, foto e imagem como arquivo', () => {
+    const aud = (attrs, mime = 'audio/mpeg') => ({ id: 3, date: 1, message: '', media: { document: { mimeType: mime, size: 10, attributes: attrs } } });
+    const a = messageToAudio(aud([{ className: 'DocumentAttributeAudio', title: 'Episódio 12', performer: 'Podcast X', duration: 1800 }]), 'c');
+    assert.strictEqual(a.title, 'Episódio 12'); assert.strictEqual(a.artist, 'Podcast X'); assert.strictEqual(a.duration, 1800);
+    assert.strictEqual(messageToAudio(aud([{ className: 'DocumentAttributeAudio', voice: true, duration: 5 }], 'audio/ogg'), 'c'), null);
+    assert.strictEqual(messageToAudio({ id: 1, date: 1, message: 'x', media: { document: { mimeType: 'video/mp4', attributes: [] } } }, 'c'), null);
+    const ph = messageToPhoto({ id: 7, date: 2, message: 'Praia', photo: { sizes: [{ className: 'PhotoSize', w: 90, h: 60 }, { className: 'PhotoSize', w: 1280, h: 853 }] }, media: { className: 'MessageMediaPhoto', photo: {} } }, 'c');
+    assert.strictEqual(ph.w, 1280); assert.strictEqual(ph.caption, 'Praia'); assert.strictEqual(ph.file, false);
+    const img = messageToPhoto({ id: 8, date: 2, message: '', media: { document: { mimeType: 'image/png', size: 99, attributes: [{ className: 'DocumentAttributeImageSize', w: 3000, h: 2000 }] } } }, 'c');
+    assert.strictEqual(img.file, true); assert.strictEqual(img.w, 3000);
+    assert.strictEqual(messageToPhoto({ id: 9, date: 2, message: 'oi' }, 'c'), null);
+  });
   await ok('messageToComic reconhece cbz, cbr e pdf e ignora vídeo', () => {
     const doc = (fileName, mimeType) => ({ id: 5, date: 1, message: 'Naruto Vol. 1', media: { document: { mimeType, size: 100, attributes: [{ className: 'DocumentAttributeFilename', fileName }] } } });
     assert.strictEqual(messageToComic(doc('Naruto 01.cbz', 'application/zip'), 'c').format, 'cbz');

@@ -96,4 +96,83 @@ function messageToComic(m, courseId) {
   };
 }
 
-module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson, comicFormat, messageToComic };
+// Converte uma mensagem de canal de notícias em item do feed (texto, foto e links), ou null se não tiver nada para ler.
+const URL_RE = /https?:\/\/[^\s<>"')\]]+/g;
+function messageToNews(m, courseId) {
+  if (!m || m.action) return null; // mensagens de serviço (fixou, entrou, ...)
+  const text = String(m.message || '').replace(/\r/g, '').trim();
+  const media = m.media || {};
+  const web = media.className === 'MessageMediaWebPage' && media.webpage && media.webpage.className === 'WebPage' ? media.webpage : null;
+  const hasPhoto = !!(m.photo || (media.className === 'MessageMediaPhoto' && media.photo) || (web && web.photo));
+  const hasVideo = !!(media.document && String(media.document.mimeType || '').startsWith('video/'));
+  if (!text && !web && !hasPhoto) return null;
+  const links = [];
+  const add = (u) => { u = String(u || '').replace(/[.,;:!?]+$/, ''); if (/^https?:\/\//i.test(u) && !links.includes(u)) links.push(u); };
+  for (const e of m.entities || []) {
+    if (e.className === 'MessageEntityTextUrl') add(e.url);
+    else if (e.className === 'MessageEntityUrl') add(text.slice(e.offset, e.offset + e.length));
+  }
+  for (const u of text.match(URL_RE) || []) add(u);
+  if (web && web.url) add(web.url);
+  const lines = text.split('\n').map((x) => x.trim());
+  const head = lines.find((x) => x && !/^https?:\/\/\S+$/.test(x)) || (web && web.title) || '';
+  const title = head.replace(/^[\p{Extended_Pictographic}\s*_#>-]+/u, '').slice(0, 160) || head.slice(0, 160);
+  const body = text.slice(text.indexOf(head) + head.length).trim();
+  let host = '';
+  try { host = new URL(links[0] || '').hostname.replace(/^www\./, ''); } catch {}
+  return {
+    id: m.id,
+    courseId,
+    date: m.date,
+    title,
+    body,
+    summary: (body || (web && web.description) || '').replace(/\s+/g, ' ').slice(0, 220),
+    links: links.slice(0, 8),
+    host,
+    hasPhoto,
+    hasVideo,
+    views: Number(m.views) || 0,
+    group: m.groupedId ? String(m.groupedId) : '',
+  };
+}
+
+// Áudio (podcast, audiolivro, música): documento com atributo de áudio, ou mime audio/*.
+function messageToAudio(m, courseId) {
+  const doc = m && m.media && m.media.document;
+  if (!doc) return null;
+  const attrs = doc.attributes || [];
+  const a = attrs.find((x) => x.className === 'DocumentAttributeAudio');
+  const f = attrs.find((x) => x.className === 'DocumentAttributeFilename');
+  const mime = doc.mimeType || '';
+  if (!a && !mime.startsWith('audio/')) return null;
+  if (a && a.voice) return null; // recado de voz não é faixa
+  const fileName = f ? f.fileName : '';
+  const base = String(a && a.title || '').trim() || cleanTitle(m.message, fileName, '') || fileName || ('Áudio ' + m.id);
+  return {
+    id: m.id,
+    courseId,
+    date: m.date,
+    title: base.slice(0, 160),
+    artist: String(a && a.performer || '').trim().slice(0, 120),
+    duration: a ? Math.round(Number(a.duration) || 0) : 0,
+    size: Number(doc.size) || 0,
+    mime,
+    fileName,
+  };
+}
+
+// Foto (mensagem de foto ou imagem enviada como arquivo), ou null.
+function messageToPhoto(m, courseId) {
+  if (!m) return null;
+  const media = m.media || {};
+  const doc = media.document;
+  const isDocImg = !!(doc && String(doc.mimeType || '').startsWith('image/') && !(doc.attributes || []).some((x) => x.className === 'DocumentAttributeSticker' || x.className === 'DocumentAttributeAnimated'));
+  const photo = m.photo || (media.className === 'MessageMediaPhoto' && media.photo) || null;
+  if (!photo && !isDocImg) return null;
+  let w = 0, h = 0;
+  if (photo && photo.sizes) { const big = photo.sizes.filter((x) => x.w).sort((x, y) => y.w - x.w)[0]; if (big) { w = big.w; h = big.h; } }
+  if (isDocImg) { const at = (doc.attributes || []).find((x) => x.className === 'DocumentAttributeImageSize'); if (at) { w = at.w; h = at.h; } }
+  return { id: m.id, courseId, date: m.date, caption: String(m.message || '').trim().slice(0, 300), w, h, file: isDocImg, size: isDocImg ? Number(doc.size) || 0 : 0, group: m.groupedId ? String(m.groupedId) : '' };
+}
+
+module.exports = { cleanTitle, naturalCompare, sortLessons, messageToLesson, comicFormat, messageToComic, messageToNews, messageToAudio, messageToPhoto };

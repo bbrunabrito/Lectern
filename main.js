@@ -125,6 +125,9 @@ async function boot() {
     return true;
   });
   h('getComicFile', (courseId, msgId, format) => (isDriveId(courseId) ? drive.getComicFile(String(courseId), String(msgId), format) : tg.getComicFile(String(courseId), msgId, format)));
+  h('getFeedPage', (courseId, opts) => tg.getFeedPage(String(courseId), opts || {}));
+  h('getPhotosPage', (courseId, opts) => tg.getPhotosPage(String(courseId), opts || {}));
+  h('getAudioPage', (courseId, opts) => tg.getAudioPage(String(courseId), opts || {}));
   h('setKind', (courseId, kind) => tg.setKind(String(courseId), String(kind)));
   h('prefetch', (courseId, lessonId) => { (isDriveId(courseId) ? drive.prefetch(courseId, lessonId) : tg.prefetch(courseId, Number(lessonId))).catch(() => {}); return true; });
   // Google Drive

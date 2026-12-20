@@ -5,7 +5,9 @@ import { readFileSync } from 'fs';
 
 const ver = JSON.parse(readFileSync(path.resolve(__dirname, 'version.json'), 'utf8'));
 
-export default defineConfig({
+// `vite build --mode pwa`: versão web (iPhone e navegadores), publicada em /app/ da hospedagem.
+export default defineConfig(({ mode }) => { const pwa = mode === 'pwa'; return {
+  base: pwa ? '/app/' : '/',
   define: { __APP_VERSION_CODE__: ver.versionCode, __APP_VERSION_NAME__: JSON.stringify(ver.versionName) },
   resolve: {
     alias: {
@@ -27,7 +29,8 @@ export default defineConfig({
     }),
   ],
   build: {
-    outDir: 'dist',
+    outDir: pwa ? '../hosting/app' : 'dist',
+    emptyOutDir: true,
     target: 'es2020',
   },
-});
+}; });

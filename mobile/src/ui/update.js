@@ -14,6 +14,7 @@ function cached() {
   try { const u = JSON.parse(localStorage.getItem('lectern-upd') || 'null'); return u && Number(u.code) > currentVersion().code ? u : null; } catch { return null; }
 }
 export async function checkUpdate(force = false) {
+  if (Capacitor.getPlatform() === 'web') return null; // versão web (PWA): atualiza sozinha ao abrir; o APK é só do Android
   const last = Number(localStorage.getItem('lectern-upd-at') || 0);
   if (!force && Date.now() - last < EVERY) return cached();
   try {
