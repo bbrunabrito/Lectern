@@ -89,7 +89,7 @@ async function boot() {
   h('logout', () => tg.logout());
   h('me', () => tg.me());
   // Cursos = canais do Telegram com índice + pastas do Google Drive adicionadas.
-  h('listCourses', async () => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses() : [])]);
+  h('listCourses', async (opts) => [...drive.listCourses(), ...(tg.loggedIn ? await tg.listCourses({ cached: !!(opts && opts.cached) }) : [])]);
   h('syncStatus', () => sync.status());
   h('syncSignIn', (email, password, create) => sync.signIn(email, password, !!create));
   h('syncSignOut', () => sync.signOut());

@@ -1,12 +1,13 @@
 // Explorar (desktop): notícias, fotos e áudio dos canais marcados com esses tipos na aba Biblioteca.
 // Reaproveita o mesmo núcleo do celular (getFeedPage / getPhotosPage / getAudioPage); fotos e áudio vêm pelo servidor local.
-const EX = { seg: '', feed: { items: [], done: {}, cur: {}, q: '', filter: '', key: '' }, ph: { items: [], done: {}, cur: {}, filter: '', key: '', view: -1 }, au: { items: [], done: {}, cur: {}, filter: '', key: '', q: '' }, loading: false, err: '' };
+const exState = () => ({ items: [], done: {}, cur: {}, kind: '', filter: '', key: '', q: '', loading: false, err: '', fail: 0 });
+const EX = { seg: '', feed: exState(), ph: exState(), au: exState() };
 const AU_POS = 'lectern.auPos';
 const AU_KEYS = { feed: 'exp.news', photos: 'exp.photos', audio: 'exp.audio' };
 let exAudio = null;
 
 const exChannels = (kinds) => state.courses.filter((c) => kinds.includes(c.kind) && !c.hidden);
-const exSegs = () => [['feed', exChannels(['news', 'deals', 'recipes', 'jobs'])], ['photos', exChannels(['photos'])], ['audio', exChannels(['audio'])]].filter(([, l]) => l.length);
+const exSegs = () => [['feed', exChannels(EX_KINDS.feed)], ['photos', exChannels(EX_KINDS.photos)], ['audio', exChannels(EX_KINDS.audio)]].filter(([, l]) => l.length);
 const exNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const exAgo = (sec) => {
   const d = Math.max(0, Date.now() / 1000 - sec);
@@ -19,67 +20,95 @@ const exAgo = (sec) => {
 const exLinkify = (text) => esc(text).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 56)}</a>`).replace(/\n/g, '<br>');
 const exFmt = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 
-async function exLoad(kind, more) {
-  const cfg = { feed: [['news', 'deals', 'recipes', 'jobs'], 'getFeedPage', EX.feed, 20], photos: [['photos'], 'getPhotosPage', EX.ph, 48], audio: [['audio'], 'getAudioPage', EX.au, 40] }[kind];
-  const [kinds, fn, S, limit] = cfg;
-  const chs = exChannels(kinds).slice(0, 8);
-  const key = chs.map((c) => c.id).join(',');
-  if (S.key !== key) { S.items = []; S.done = {}; S.cur = {}; S.key = key; S.filter = ''; more = false; }
-  if (!more) { if (S.items.length && S.fresh && Date.now() - S.fresh < 300000) return; S.items = []; S.done = {}; S.cur = {}; }
-  EX.loading = true; EX.err = '';
-  renderExplore(true);
-  let ok = false;
-  await Promise.all(chs.map(async (c) => {
-    if (S.done[c.id]) return;
-    try {
-      const r = await api[fn](c.id, { limit, offsetId: more ? S.cur[c.id] || 0 : 0 });
-      ok = true; S.cur[c.id] = r.nextOffset; S.done[c.id] = !!r.done;
-      const have = new Set(S.items.map((n) => n.courseId + ':' + n.id));
-      for (const n of r.items) if (!have.has(n.courseId + ':' + n.id)) S.items.push(n);
-    } catch (e) { EX.err = e.message; }
-  }));
-  S.fresh = Date.now();
-  if (ok) EX.err = '';
-  EX.loading = false;
-  renderExplore(true);
+const EX_KINDS = { feed: ['news', 'deals', 'recipes', 'jobs'], photos: ['photos'], audio: ['audio'] };
+const EX_LOAD = { feed: ['getFeedPage', 20], photos: ['getPhotosPage', 48], audio: ['getAudioPage', 40] };
+const exOf = (seg) => ({ feed: EX.feed, photos: EX.ph, audio: EX.au }[seg]);
+const exOpen = () => !!state.view && state.view.type === 'explore';
+// canais que a tela mostra agora, com o tipo e o canal escolhidos no filtro
+const exShown = (S, chs) => chs.filter((c) => (!S.kind || c.kind === S.kind) && (!S.filter || c.id === S.filter));
+
+// Carrega todos os canais do segmento, poucos por vez (o Telegram segura quem pede demais), e mostra conforme chegam.
+// `more` = a próxima página dos canais à vista.
+async function exLoad(seg, more) {
+  const [fn, limit] = EX_LOAD[seg], S = exOf(seg);
+  const chs = exChannels(EX_KINDS[seg]);
+  const ids = new Set(chs.map((c) => c.id));
+  S.key = [...ids].join(',');
+  // canal que saiu da lista leva os itens embora; os já carregados ficam
+  S.items = S.items.filter((n) => ids.has(n.courseId));
+  for (const id of Object.keys(S.cur)) if (!ids.has(id)) { delete S.cur[id]; delete S.done[id]; }
+  const queue = more ? exShown(S, chs).filter((c) => !S.done[c.id]) : chs.filter((c) => !(c.id in S.cur));
+  const run = S.run = (S.run || 0) + 1; // uma carga nova cancela a anterior
+  S.loading = true; S.err = ''; S.fail = 0; S.fresh = Date.now();
+  if (exOpen()) renderExplore();
+  let last = Date.now();
+  const worker = async () => {
+    for (let c; S.run === run && (c = queue.shift());) {
+      try {
+        const r = await api[fn](c.id, { limit, offsetId: S.cur[c.id] || 0 });
+        if (S.run !== run) return;
+        S.cur[c.id] = r.nextOffset; S.done[c.id] = !!r.done;
+        const have = new Set(S.items.map((n) => n.courseId + ':' + n.id));
+        for (const n of r.items) if (!have.has(n.courseId + ':' + n.id)) S.items.push(n);
+      } catch (e) { if (S.run !== run) return; S.fail++; S.err = e.message; }
+      if (exOpen() && EX.seg === seg && Date.now() - last > 700) { last = Date.now(); renderExplore(); }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (S.run !== run) return;
+  S.loading = false;
+  if (exOpen()) renderExplore();
 }
 
-function renderExplore(keep) {
+function renderExplore(top) {
   const segs = exSegs();
   const el = $('#content');
   if (!segs.length) { el.innerHTML = `<div class="empty">${esc(t('exp.none'))}</div>`; return; }
   if (!segs.some(([k]) => k === EX.seg)) EX.seg = segs[0][0];
-  const S = { feed: EX.feed, photos: EX.ph, audio: EX.au }[EX.seg];
-  const chs = segs.find(([k]) => k === EX.seg)[1].slice(0, 8);
+  const S = exOf(EX.seg);
+  const chs = segs.find(([k]) => k === EX.seg)[1];
+  const kinds = EX_KINDS[EX.seg].filter((k) => chs.some((c) => c.kind === k));
+  if (!kinds.includes(S.kind)) S.kind = '';
+  const inKind = chs.filter((c) => !S.kind || c.kind === S.kind).sort((a, b) => nice(a.title).localeCompare(nice(b.title), LANG));
+  if (!inKind.some((c) => c.id === S.filter)) S.filter = '';
+  const shown = exShown(S, chs), ids = new Set(shown.map((c) => c.id));
   const names = new Map(chs.map((c) => [c.id, nice(c.title)]));
-  const head = `<div class="ex-bar">${segs.length > 1 ? `<div class="ex-seg">${segs.map(([k]) => `<button class="ex-segbtn${k === EX.seg ? ' on' : ''}" data-exseg="${k}">${esc(t(AU_KEYS[k]))}</button>`).join('')}</div>` : ''}${chs.length > 1 ? `<div class="ex-chips"><button class="ex-chip${S.filter ? '' : ' on'}" data-exf="">${esc(t('exp.all'))}</button>${chs.map((c) => `<button class="ex-chip${S.filter === c.id ? ' on' : ''}" data-exf="${esc(c.id)}">${esc(nice(c.title))}</button>`).join('')}</div>` : ''}${EX.seg !== 'photos' ? `<input id="exq" class="ex-q" type="search" placeholder="${esc(t('exp.search'))}" value="${esc(S.q || '')}">` : ''}<span class="spacer"></span><button class="icon-btn" id="exRefresh" title="${esc(t('top.reload'))}"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>`;
+  const seg = segs.length > 1 ? `<div class="ex-seg">${segs.map(([k]) => `<button class="ex-segbtn${k === EX.seg ? ' on' : ''}" data-exseg="${k}">${esc(t(AU_KEYS[k]))}</button>`).join('')}</div>` : '';
+  const chips = kinds.length > 1 ? `<div class="ex-chips">${['', ...kinds].map((k) => `<button class="ex-chip${S.kind === k ? ' on' : ''}" data-exk="${k}">${esc(k ? t(KIND_KEYS[k]) : t('exp.all'))} <small>${k ? chs.filter((c) => c.kind === k).length : chs.length}</small></button>`).join('')}</div>` : '';
+  const picker = chs.length > 1 ? `<select id="exCh" aria-label="${esc(t('exp.channel'))}"><option value="">${esc(t('exp.allChannels', { n: inKind.length }))}</option>${inKind.map((c) => `<option value="${esc(c.id)}">${esc(nice(c.title))}</option>`).join('')}</select>` : '';
+  const head = `<div class="ex-bar">${seg}${chips}${picker}${EX.seg !== 'photos' ? `<input id="exq" class="ex-q" type="search" placeholder="${esc(t('exp.search'))}" value="${esc(S.q || '')}">` : ''}<span class="spacer"></span><button class="icon-btn" id="exRefresh" title="${esc(t('top.reload'))}"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>`;
   const q = exNorm(S.q || '').trim();
-  let list = S.items.filter((n) => !S.filter || n.courseId === S.filter).sort((a, b) => b.date - a.date || b.id - a.id);
-  if (q) list = list.filter((n) => exNorm((n.title || '') + ' ' + (n.body || '') + ' ' + (n.artist || '')).includes(q));
-  const more = list.length && chs.some((c) => !S.done[c.id]);
+  let list = S.items.filter((n) => ids.has(n.courseId)).sort((a, b) => b.date - a.date || b.id - a.id);
+  if (q) list = list.filter((n) => exNorm((n.title || '') + ' ' + (n.body || '') + ' ' + (n.artist || '') + ' ' + (names.get(n.courseId) || '')).includes(q));
+  const key = (n) => esc(n.courseId + ':' + n.id);
+  const got = shown.filter((c) => c.id in S.cur).length;
+  let note = '';
+  if (S.loading && list.length) note = `<div class="ex-note muted"><span class="spinner"></span>${esc(t('exp.loadingN', { a: got, b: shown.length }))}</div>`;
+  else if (!S.loading && S.fail && list.length) note = `<div class="ex-note muted">${esc(t('exp.failed', { n: S.fail }))} <button class="btn small" data-exretry>${esc(t('exp.retry'))}</button></div>`;
   let body = '';
-  if (EX.loading && !list.length) body = `<div class="empty">${esc(t('exp.loading'))}</div>`;
-  else if (EX.err && !list.length) body = `<div class="empty">${esc(t('exp.err'))}<br><span class="muted">${esc(EX.err)}</span></div>`;
-  else if (!list.length) body = `<div class="empty">${esc(t('exp.empty'))}</div>`;
-  else if (EX.seg === 'feed') body = `<div class="ex-news">${list.map((n) => `<article class="ex-card${n.hasPhoto ? ' ph' : ''}" data-exnews="${esc(n.courseId)}:${n.id}" tabindex="0">${n.hasPhoto ? `<img loading="lazy" alt="" src="${state.base}/p/${enc(n.courseId)}/${n.id}">` : ''}<div class="ex-tx"><div class="ex-meta"><b>${esc(names.get(n.courseId) || '')}</b><span>${esc(exAgo(n.date))}</span></div><h3>${esc(n.title || n.summary || '')}</h3>${n.summary && n.title ? `<p>${esc(n.summary)}</p>` : ''}${n.host ? `<span class="ex-host">${esc(n.host)}</span>` : ''}</div></article>`).join('')}</div>`;
-  else if (EX.seg === 'photos') body = `<div class="ex-grid">${list.map((n, i) => `<button class="ex-cell" data-exph="${i}"><img loading="lazy" alt="" src="${state.base}/p/${enc(n.courseId)}/${n.id}"></button>`).join('')}</div>`;
-  else body = `<div class="ex-tracks">${list.map((n, i) => `<button class="ex-track${exAudio && exAudio.key === n.courseId + ':' + n.id ? ' on' : ''}" data-exau="${i}"><span class="ex-tn">${i + 1}</span><span class="ex-tt"><b>${esc(n.title)}</b><small>${esc([n.artist, names.get(n.courseId)].filter(Boolean).join(' · '))}</small></span><span class="ex-td">${n.duration ? exFmt(n.duration) : ''}</span></button>`).join('')}</div>`;
+  if (S.loading && !list.length) body = `<div class="empty">${esc(t('exp.loading'))}</div>`;
+  else if (S.err && !list.length) body = `<div class="empty">${esc(t('exp.err'))}<br><span class="muted">${esc(S.err)}</span><br><button class="btn small" data-exretry>${esc(t('exp.retry'))}</button></div>`;
+  else if (!list.length) body = `<div class="empty">${esc(t(EX.seg === 'feed' && !q ? 'exp.emptyFeed' : 'exp.empty'))}</div>`;
+  else if (EX.seg === 'feed') body = `<div class="ex-news">${list.map((n) => `<article class="ex-card${n.hasPhoto ? ' ph' : ''}" data-id="${key(n)}" data-exnews="${key(n)}" tabindex="0">${n.hasPhoto ? `<img loading="lazy" alt="" src="${state.base}/p/${enc(n.courseId)}/${n.id}">` : ''}<div class="ex-tx"><div class="ex-meta"><b>${esc(names.get(n.courseId) || '')}</b><span>${esc(exAgo(n.date))}</span></div><h3>${esc(n.title || n.summary || '')}</h3>${n.summary && n.title ? `<p>${esc(n.summary)}</p>` : ''}${n.host ? `<span class="ex-host">${esc(n.host)}</span>` : ''}</div></article>`).join('')}</div>`;
+  else if (EX.seg === 'photos') body = `<div class="ex-grid">${list.map((n, i) => `<button class="ex-cell" data-id="${key(n)}" data-exph="${i}"><img loading="lazy" alt="" src="${state.base}/p/${enc(n.courseId)}/${n.id}"></button>`).join('')}</div>`;
+  else body = `<div class="ex-tracks">${list.map((n, i) => `<button class="ex-track${exAudio && exAudio.key === n.courseId + ':' + n.id ? ' on' : ''}" data-id="${key(n)}" data-exau="${i}"><span class="ex-tn">${i + 1}</span><span class="ex-tt"><b>${esc(n.title)}</b><small>${esc([n.artist, names.get(n.courseId)].filter(Boolean).join(' · '))}</small></span><span class="ex-td">${n.duration ? exFmt(n.duration) : ''}</span></button>`).join('')}</div>`;
+  const more = !S.loading && shown.some((c) => c.id in S.cur && !S.done[c.id]);
   const foot = more ? `<div class="ex-more"><button class="btn" id="exMore">${esc(t('exp.more'))}</button></div>` : '';
-  const scroll = keep ? el.scrollTop : 0;
-  const hadFocus = document.activeElement && document.activeElement.id === 'exq';
-  el.innerHTML = head + body + foot;
-  el.scrollTop = scroll;
-  if (hadFocus) { const i = $('#exq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
-  if (S.key !== chs.map((c) => c.id).join(',')) S.fresh = 0;
-  if (!S.fresh && !EX.loading && !EX.err) exLoad(EX.seg);
+  if (el._page !== 'explore') top = true;
+  paint(el, 'explore', head + note + body + foot); // só troca o que mudou: imagens e rolagem ficam no lugar
+  if (top) el.scrollTop = 0;
+  const pickCh = $('#exCh'); if (pickCh) pickCh.value = S.filter;
   exBind(list, S, names);
+  if (S.key !== chs.map((c) => c.id).join(',')) exLoad(EX.seg);
 }
 
 function exBind(list, S, names) {
-  $$('#content [data-exseg]').forEach((b) => b.onclick = () => { EX.seg = b.dataset.exseg; EX.err = ''; renderExplore(); });
-  $$('#content [data-exf]').forEach((b) => b.onclick = () => { S.filter = b.dataset.exf; renderExplore(); });
-  const q = $('#exq'); if (q) q.oninput = () => { S.q = q.value; renderExplore(true); };
-  const r = $('#exRefresh'); if (r) r.onclick = () => { S.fresh = 0; exLoad(EX.seg, false); };
+  $$('#content [data-exseg]').forEach((b) => b.onclick = () => { EX.seg = b.dataset.exseg; renderExplore(true); });
+  $$('#content [data-exk]').forEach((b) => b.onclick = () => { S.kind = b.dataset.exk; S.filter = ''; renderExplore(true); });
+  const ch = $('#exCh'); if (ch) ch.onchange = () => { S.filter = ch.value; renderExplore(true); };
+  const q = $('#exq'); if (q) q.oninput = () => { S.q = q.value; renderExplore(); };
+  const r = $('#exRefresh'); if (r) r.onclick = () => { S.items = []; S.cur = {}; S.done = {}; exLoad(EX.seg); };
+  $$('#content [data-exretry]').forEach((b) => b.onclick = () => exLoad(EX.seg));
   const m = $('#exMore'); if (m) m.onclick = () => exLoad(EX.seg, true);
   $$('#content [data-exnews]').forEach((a) => a.onclick = () => {
     const n = list.find((x) => x.courseId + ':' + x.id === a.dataset.exnews); if (!n) return;
@@ -145,7 +174,7 @@ function exPlay(list, i) {
   $('#exNext').onclick = () => { if (exAudio.i < exAudio.list.length - 1) exPlay(exAudio.list, exAudio.i + 1); };
   $('#exSeek').oninput = (e) => { if (au.duration) au.currentTime = au.duration * e.target.value / 1000; };
   $('#exSpeed').onclick = () => { const s = speeds[(speeds.indexOf(au.playbackRate) + 1) % speeds.length]; au.playbackRate = s; localStorage.setItem('lectern.auSpeed', String(s)); $('#exSpeed').textContent = s + '×'; };
-  $('#exClose').onclick = () => { save(true); au.pause(); au.removeAttribute('src'); bar.remove(); document.body.classList.remove('ex-has-bar'); exAudio = null; if (state.view && state.view.type === 'explore') renderExplore(true); };
+  $('#exClose').onclick = () => { save(true); au.pause(); au.removeAttribute('src'); bar.remove(); document.body.classList.remove('ex-has-bar'); exAudio = null; if (state.view && state.view.type === 'explore') renderExplore(); };
   if ('mediaSession' in navigator) {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({ title: n.title, artist: n.artist || '', album: '' });
@@ -155,5 +184,5 @@ function exPlay(list, i) {
       navigator.mediaSession.setActionHandler('nexttrack', () => $('#exNext').click());
     } catch { /* sem media session */ }
   }
-  if (state.view && state.view.type === 'explore') renderExplore(true);
+  if (exOpen()) renderExplore();
 }

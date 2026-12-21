@@ -4,7 +4,7 @@
 
 **Turn Telegram channels and Google Drive folders into a clean, distraction‑free course player.**
 
-Modules, progress tracking, notes and downloadable materials, on your desktop, in English, Spanish or Portuguese.
+Courses with modules and progress, series and movies, a book reader, and a news feed, on your desktop, in English, Spanish or Portuguese.
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -60,8 +60,15 @@ Lectern reads those sources and shows them as a proper course: **modules in an a
 ## Features
 
 **Sources**
-- 📨 **Telegram channels** via your own account (MTProto). Only channels that have a **pinned course index message** show up, so the hundreds of chats, groups and promo channels stay out.
+- 📨 **Telegram channels** via your own account (MTProto). Channels with a **pinned course index message** become courses automatically, and in **Choose channels** you decide what every other channel is, or hide it.
 - 📁 **Google Drive folders**: browse *My Drive*, *Shared with me* and *Shared drives*, then pick exactly which folders become courses. Access is **read-only**.
+
+**Library**
+- 🎛️ **Choose channels**: one page to switch each channel on or off and pick its type (course, videos, series, movies, books, comics, news, deals, recipes, jobs, photos, audio). Filters and search help with hundreds of channels.
+- 📺 **Series** and 🎬 **Movies** tabs, each with its own search.
+- 📚 **Books**: EPUB books open as one continuous page you scroll from start to finish, with a table of contents, the percentage read, adjustable text size and your position saved. PDF and comics (CBZ/CBR) open page by page.
+- 📰 **Explore**: the latest posts from your news, deals, recipes and jobs channels in one feed, with filters by type and by channel, and search. Photo galleries and an audio player (podcasts, audiobooks) live here too.
+- ↩️ **Back** button (also <kbd>Alt</kbd>+<kbd>←</kbd> or the mouse's back button) to return to the previous screen.
 
 **Organization**
 - 🧩 **Modules from the course index.** The `=`, `==`, `===` headings of the index become modules and sub-sections, and lesson tags such as `#F013` are matched to their videos.
@@ -72,6 +79,7 @@ Lectern reads those sources and shows them as a proper course: **modules in an a
 - ▶️ Instant seeking through a local streaming server with HTTP Range support.
 - ⚡ **Fast start**: parallel read-ahead, an in-memory chunk cache, and pre-loading on hover and for the next lesson.
 - ⏯️ Resumes where you stopped, has an optional autoplay of the next lesson, and plays at 0.75× to 3× speed.
+- 🖼️ Mini player (picture-in-picture) and casting to a TV on your network (DLNA).
 - ⌨️ Keyboard shortcuts for everything you do often.
 
 **Study tools**
@@ -83,18 +91,37 @@ Lectern reads those sources and shows them as a proper course: **modules in an a
 
 **Everything else**
 - 🌍 Interface in **English, Spanish and Brazilian Portuguese**, switchable at any time.
-- 🔒 Sessions and keys stay on your computer, encrypted by the operating system. There are no servers, accounts or telemetry.
+- 🎨 Light, dark or system theme.
+- ☁️ An optional **Lectern account** syncs your progress and notes with other computers and the Android app.
+- 🔒 Your Telegram session and Google token stay on your computer, encrypted by the operating system. No telemetry.
 
 ## Screenshots
 
-<!--
-Add screenshots to docs/screenshots/ and reference them here, for example:
-![Home](docs/screenshots/home.png)
-![Course page](docs/screenshots/course.png)
-Tip: use a test account, so your channel names and personal data don't show up.
--->
+The screenshots use fictional channels and content.
 
-> Screenshots coming soon.
+**Home**: what you were watching, courses in progress and your week.
+
+![Home](docs/screenshots/en/home.png)
+
+**Course page**: player, modules with progress, notes and materials.
+
+![Course page](docs/screenshots/en/course.png)
+
+**Series**: series and movies get their own tabs.
+
+![Series](docs/screenshots/en/series.png)
+
+**Book reader**: the whole book in one scroll, with a table of contents and text size.
+
+![Book reader](docs/screenshots/en/book.png)
+
+**Explore**: news, deals, recipes and jobs in one feed.
+
+![Explore](docs/screenshots/en/explore.png)
+
+**Choose channels**: turn channels on or off and pick what each one is.
+
+![Choose channels](docs/screenshots/en/channels.png)
 
 ## How it works
 
@@ -141,9 +168,11 @@ npm install
 npm start
 ```
 
-### Installer
+### Installer (Windows)
 
-Build an installer for your system (see [Building installers](#building-installers)). The result goes to `dist/`.
+Download `Lectern-Setup-<version>.exe` from the [latest release](https://github.com/bbrunabrito/Lectern/releases/latest) and run it. The installer isn't code-signed yet, so Windows SmartScreen may warn you: click **More info → Run anyway**.
+
+For macOS or Linux, build an installer yourself (see [Building installers](#building-installers)). The result goes to `dist/`.
 
 ## Getting started with Telegram
 
@@ -155,14 +184,14 @@ Telegram requires every app that signs in with a user account to have its own AP
 4. Open Lectern, paste both values and click **Continue**.
 5. Enter your phone number in international format, then the code Telegram sends you. If your account has two-step verification, enter your password too.
 
-After you sign in, Lectern looks for courses in your channels. The first scan can take a few minutes if you're in hundreds of channels. Courses appear as they're found, and the result is cached, so later launches are instant.
+After you sign in, Lectern looks for courses in your channels. Then open **Choose channels** to switch on the other channels you want and pick their type. The first scan can take a few minutes if you're in hundreds of channels. Courses appear as they're found, and the result is cached, so later launches are instant.
 
 > [!NOTE]
 > Lectern signs in as **you**, like any other Telegram client. Your session is saved on this computer (encrypted), and **Sign out** ends it on Telegram's side too.
 
 ## The course index message (Telegram)
 
-A Telegram channel shows up as a course **only if one of its pinned messages is a course index**. That's the "table of contents" message many course channels pin, with `=` headings and hashtags that link to each video. For example:
+A Telegram channel is recognized as a course **automatically when one of its pinned messages is a course index**. (Without an index, you can still set its type to *Course* in **Choose channels**.) That's the "table of contents" message many course channels pin, with `=` headings and hashtags that link to each video. For example:
 
 ```text
 Click here to see the navigation menu.
@@ -255,6 +284,11 @@ My Course/                     → course
 - **Home**: a greeting, *Continue watching* (the courses you started, most recent first) and a preview of your courses.
 - **My courses**: every course, with tabs for *All*, *In progress*, *Not started*, *Completed*, *Telegram* and *Google Drive*, and a search box at the top.
 - **Progress**: your totals, plus a bar for each course you've started.
+- **Series**, **Movies** and **Books**: one tab for each, filled by the channels you marked with that type.
+- **Book reader**: scroll through the whole book, jump to a chapter with the list or the ‹ › arrows, and change the text size with **A−** / **A+**. Lectern reopens the book where you stopped.
+- **Explore**: the feed of your news, deals, recipes and jobs channels. Filter by type or by channel, search, and click a post to read it in full. Explore shows posts with text or photos; a channel that only has videos belongs to another type.
+- **Choose channels**: a switch to show or hide each channel and a list to set its type. Hiding a channel doesn't delete your progress or leave the channel on Telegram.
+- **Back**: the ‹ button next to the page title returns to the previous screen.
 - **Course page**:
   - Use the player and its controls for **Previous**, **Next**, **Mark complete**, **Autoplay next** and **Speed**.
   - The **Course content** panel lists modules as an accordion with progress for each one. Use **Pending** to hide finished lessons and **Expand all** to open every module. The search box finds lessons by title, or whole modules by name.
@@ -272,6 +306,7 @@ My Course/                     → course
 | <kbd>P</kbd> / <kbd>N</kbd> | Previous / next lesson |
 | <kbd>F</kbd> | Fullscreen |
 | <kbd>[</kbd> / <kbd>]</kbd> | Slower / faster (0.25× steps) |
+| <kbd>Alt</kbd>+<kbd>←</kbd> | Back to the previous screen |
 
 ## Languages
 
@@ -285,7 +320,9 @@ Lectern speaks **English**, **Español** and **Português (Brasil)**.
 
 ## Privacy and security
 
-- **No servers, no accounts, no telemetry.** Lectern talks only to Telegram and Google, directly from your computer.
+- **No telemetry.** Lectern talks to Telegram and Google directly from your computer.
+- **Optional Lectern account**: if you sign in to one, your progress, notes, history, channel choices, reading positions, favorites, your Telegram API ID/hash and phone number are synced through Firebase (Google Cloud), where only your account can read them. Videos, files and your Telegram session never leave your computer. Without signing in, nothing is synced.
+- **Update check**: on launch, Lectern reads a small `version.json` file to tell you when a new version exists.
 - **Local storage**, in the app data folder:
   - Windows: `%APPDATA%\Lectern`
   - macOS: `~/Library/Application Support/Lectern`

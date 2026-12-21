@@ -5,6 +5,16 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Desktop (Windows)
 
+### 1.3.1 — 2026-12-21
+- **Escolher canais**: nova página para ligar ou desligar cada canal e escolher o tipo dele (Curso, Séries, Filmes, Livros, Notícias…), com filtros, busca e "Mostrar/Ocultar todos". O tipo Curso funciona em qualquer canal, mesmo sem índice.
+- Abas novas de **Séries**, **Filmes** e **Livros**.
+- **Leitor de livros (EPUB)**: o livro inteiro numa rolagem contínua, com sumário, porcentagem lida, tamanho do texto e posição salva. Antes cada parte interna do arquivo aparecia como uma "página" e parte do texto sumia.
+- **Explorar** carrega todos os canais (antes parava nos 8 primeiros), com filtro por tipo e por canal, aviso de canais que falharam e "Tentar de novo".
+- Botão **Voltar** ao lado do título (também Alt+← e o botão de voltar do mouse).
+- O Início não pisca mais enquanto os canais carregam.
+- Reclassificar canais não dá mais erro: a lista de conversas do Telegram é reaproveitada.
+- Download de livros e quadrinhos confere se o arquivo veio completo.
+
 ### 1.3.0 — 2026-12-20
 - Nova tela **Explorar**: Notícias, Fotos e Áudio dos canais marcados com esses tipos (antes só existia no celular). Notícias com leitor de artigo e busca; Fotos com visualizador (setas do teclado); Áudio com player fixo embaixo (velocidade, retoma de onde parou, próxima faixa).
 - Na Biblioteca, o tipo do canal agora é uma lista (Quadrinhos, Livros, Notícias, Promoções, Receitas, Vagas, Fotos, Áudio) no lugar da caixa de Quadrinhos.

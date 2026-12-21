@@ -4,7 +4,7 @@
 
 **Transforme canais do Telegram e pastas do Google Drive em um player de cursos limpo e sem distrações.**
 
-Módulos, progresso, anotações e materiais para baixar, no seu computador, em português, inglês ou espanhol.
+Cursos com módulos e progresso, séries e filmes, leitor de livros e feed de notícias, no seu computador, em português, inglês ou espanhol.
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -60,8 +60,15 @@ O Lectern lê essas fontes e as apresenta como um curso de verdade: **módulos e
 ## Recursos
 
 **Fontes**
-- 📨 **Canais do Telegram** pela sua própria conta (MTProto). Só aparecem os canais que têm uma **mensagem fixada de índice do curso**, então as centenas de conversas, grupos e canais de promoção ficam de fora.
+- 📨 **Canais do Telegram** pela sua própria conta (MTProto). Canais com uma **mensagem fixada de índice do curso** viram cursos sozinhos, e em **Escolher canais** você decide o que cada um dos outros canais é, ou esconde.
 - 📁 **Pastas do Google Drive**: navegue por *Meu Drive*, *Compartilhados comigo* e *Drives compartilhados* e escolha exatamente quais pastas viram cursos. O acesso é **somente leitura**.
+
+**Biblioteca**
+- 🎛️ **Escolher canais**: uma página para ligar ou desligar cada canal e escolher o tipo dele (curso, vídeos, séries, filmes, livros, quadrinhos, notícias, promoções, receitas, vagas, fotos, áudio). Filtros e busca ajudam com centenas de canais.
+- 📺 Abas de **Séries** e 🎬 **Filmes**, cada uma com a própria busca.
+- 📚 **Livros**: livros em EPUB abrem numa página só, que você rola do começo ao fim, com sumário, porcentagem lida, tamanho do texto ajustável e posição salva. PDF e quadrinhos (CBZ/CBR) abrem página por página.
+- 📰 **Explorar**: as últimas publicações dos seus canais de notícias, promoções, receitas e vagas num feed só, com filtro por tipo e por canal, e busca. Galerias de fotos e um player de áudio (podcasts, audiolivros) também ficam aqui.
+- ↩️ Botão **Voltar** (também <kbd>Alt</kbd>+<kbd>←</kbd> ou o botão de voltar do mouse) para retornar à tela anterior.
 
 **Organização**
 - 🧩 **Módulos a partir do índice do curso.** Os títulos `=`, `==` e `===` do índice viram módulos e subseções, e as tags das aulas, como `#F013`, são ligadas aos seus vídeos.
@@ -72,6 +79,7 @@ O Lectern lê essas fontes e as apresenta como um curso de verdade: **módulos e
 - ▶️ Avanço instantâneo, por meio de um servidor local de streaming com suporte a HTTP Range.
 - ⚡ **Início rápido**: download adiantado em paralelo, cache de pedaços em memória e pré-carregamento ao passar o mouse e para a próxima aula.
 - ⏯️ Retoma de onde você parou, toca a próxima aula automaticamente se você quiser e varia a velocidade de 0,75× a 3×.
+- 🖼️ Miniatura (picture-in-picture) e transmissão para a TV da sua rede (DLNA).
 - ⌨️ Atalhos de teclado para tudo o que você faz com frequência.
 
 **Ferramentas de estudo**
@@ -83,18 +91,37 @@ O Lectern lê essas fontes e as apresenta como um curso de verdade: **módulos e
 
 **Todo o resto**
 - 🌍 Interface em **português (Brasil), inglês e espanhol**, que você troca quando quiser.
-- 🔒 Sessões e chaves ficam no seu computador, criptografadas pelo sistema operacional. Não há servidores, contas nem telemetria.
+- 🎨 Tema claro, escuro ou do sistema.
+- ☁️ Uma **conta Lectern** opcional sincroniza progresso e anotações com outros computadores e com o app de Android.
+- 🔒 Sua sessão do Telegram e o token do Google ficam no seu computador, criptografados pelo sistema operacional. Sem telemetria.
 
 ## Capturas de tela
 
-<!--
-Adicione as capturas em docs/screenshots/ e referencie aqui, por exemplo:
-![Início](docs/screenshots/home.png)
-![Página do curso](docs/screenshots/course.png)
-Dica: use uma conta de teste, para não aparecerem nomes de canais e dados pessoais.
--->
+As capturas usam canais e conteúdos fictícios.
 
-> Capturas de tela em breve.
+**Início**: o que você estava assistindo, os cursos em andamento e a sua semana.
+
+![Início](docs/screenshots/pt-BR/home.png)
+
+**Página do curso**: player, módulos com progresso, anotações e materiais.
+
+![Página do curso](docs/screenshots/pt-BR/course.png)
+
+**Séries**: séries e filmes ganham abas próprias.
+
+![Séries](docs/screenshots/pt-BR/series.png)
+
+**Leitor de livros**: o livro inteiro numa rolagem só, com sumário e tamanho do texto.
+
+![Leitor de livros](docs/screenshots/pt-BR/book.png)
+
+**Explorar**: notícias, promoções, receitas e vagas num feed só.
+
+![Explorar](docs/screenshots/pt-BR/explore.png)
+
+**Escolher canais**: ligue ou desligue canais e escolha o que cada um é.
+
+![Escolher canais](docs/screenshots/pt-BR/channels.png)
 
 ## Como funciona
 
@@ -141,9 +168,11 @@ npm install
 npm start
 ```
 
-### Instalador
+### Instalador (Windows)
 
-Gere um instalador para o seu sistema (veja [Gerar instaladores](#gerar-instaladores)). O resultado fica em `dist/`.
+Baixe o `Lectern-Setup-<versão>.exe` na [versão mais recente](https://github.com/bbrunabrito/Lectern/releases/latest) e execute. O instalador ainda não tem assinatura digital, então o SmartScreen do Windows pode avisar: clique em **Mais informações → Executar assim mesmo**.
+
+Para macOS ou Linux, gere o instalador você mesmo (veja [Gerar instaladores](#gerar-instaladores)). O resultado fica em `dist/`.
 
 ## Primeiros passos com o Telegram
 
@@ -155,14 +184,14 @@ O Telegram exige que todo app que entra com uma conta de usuário tenha credenci
 4. Abra o Lectern, cole os dois valores e clique em **Continuar**.
 5. Digite seu telefone com DDI (ex.: `+55 11 99999-9999`) e depois o código que o Telegram enviar. Se sua conta tiver verificação em duas etapas, digite também a senha.
 
-Depois do login, o Lectern procura cursos nos seus canais. A primeira varredura pode levar alguns minutos se você participa de centenas de canais. Os cursos aparecem à medida que são encontrados, e o resultado fica em cache, então as próximas aberturas são instantâneas.
+Depois do login, o Lectern procura cursos nos seus canais. Em seguida, abra **Escolher canais** para ligar os outros canais que você quer e escolher o tipo de cada um. A primeira varredura pode levar alguns minutos se você participa de centenas de canais. Os cursos aparecem à medida que são encontrados, e o resultado fica em cache, então as próximas aberturas são instantâneas.
 
 > [!NOTE]
 > O Lectern entra como **você**, como qualquer outro app do Telegram. Sua sessão fica salva neste computador (criptografada), e o botão **Sair** encerra a sessão também no Telegram.
 
 ## A mensagem de índice do curso (Telegram)
 
-Um canal do Telegram aparece como curso **somente se uma das mensagens fixadas for um índice do curso**. É aquela mensagem de "sumário" que muitos canais de curso fixam, com títulos `=` e hashtags que levam a cada vídeo. Por exemplo:
+Um canal do Telegram é reconhecido como curso **automaticamente quando uma das mensagens fixadas é um índice do curso**. (Sem índice, você ainda pode escolher o tipo *Curso* para ele em **Escolher canais**.) É aquela mensagem de "sumário" que muitos canais de curso fixam, com títulos `=` e hashtags que levam a cada vídeo. Por exemplo:
 
 ```text
 Clique aqui para ver o menu de navegação.
@@ -255,6 +284,11 @@ Meu Curso/                     → curso
 - **Início**: saudação, *Continuar assistindo* (os cursos que você começou, do mais recente para o mais antigo) e uma prévia dos seus cursos.
 - **Meus cursos**: todos os cursos, com abas *Todos*, *Em andamento*, *Não iniciados*, *Concluídos*, *Telegram* e *Google Drive*, e a busca no topo.
 - **Progresso**: seus totais e uma barra para cada curso iniciado.
+- **Séries**, **Filmes** e **Livros**: uma aba para cada, com os canais que você marcou com esse tipo.
+- **Leitor de livros**: role pelo livro inteiro, pule para um capítulo pela lista ou pelas setas ‹ › e mude o tamanho do texto com **A−** / **A+**. O Lectern reabre o livro onde você parou.
+- **Explorar**: o feed dos seus canais de notícias, promoções, receitas e vagas. Filtre por tipo ou por canal, busque e clique numa publicação para ler inteira. O Explorar mostra publicações com texto ou foto; um canal que só tem vídeos combina com outro tipo.
+- **Escolher canais**: um botão para mostrar ou esconder cada canal e uma lista para escolher o tipo. Esconder um canal não apaga seu progresso nem tira você dele no Telegram.
+- **Voltar**: o botão ‹ ao lado do título da página volta para a tela anterior.
 - **Página do curso**:
   - Use o player e os controles de **Anterior**, **Próxima**, **Concluir**, **Próxima automática** e **Velocidade**.
   - O painel **Conteúdo do curso** mostra os módulos em acordeão, com o progresso de cada um. Use **Pendentes** para esconder as aulas concluídas e **Expandir tudo** para abrir todos os módulos. A busca acha aulas pelo título ou módulos inteiros pelo nome.
@@ -272,6 +306,7 @@ Meu Curso/                     → curso
 | <kbd>P</kbd> / <kbd>N</kbd> | Aula anterior / próxima |
 | <kbd>F</kbd> | Tela cheia |
 | <kbd>[</kbd> / <kbd>]</kbd> | Mais devagar / mais rápido (passos de 0,25×) |
+| <kbd>Alt</kbd>+<kbd>←</kbd> | Voltar para a tela anterior |
 
 ## Idiomas
 
@@ -285,7 +320,9 @@ O Lectern fala **Português (Brasil)**, **English** e **Español**.
 
 ## Privacidade e segurança
 
-- **Sem servidores, sem contas, sem telemetria.** O Lectern conversa só com o Telegram e com o Google, direto do seu computador.
+- **Sem telemetria.** O Lectern conversa com o Telegram e com o Google direto do seu computador.
+- **Conta Lectern opcional**: se você entrar numa, seu progresso, anotações, histórico, escolhas de canais, posições de leitura, favoritos, seu API ID/hash do Telegram e seu telefone são sincronizados pelo Firebase (Google Cloud), onde só a sua conta consegue ler. Vídeos, arquivos e a sessão do Telegram nunca saem do seu computador. Sem entrar, nada é sincronizado.
+- **Verificação de atualização**: ao abrir, o Lectern lê um pequeno arquivo `version.json` para avisar quando existe versão nova.
 - **Armazenamento local**, na pasta de dados do app:
   - Windows: `%APPDATA%\Lectern`
   - macOS: `~/Library/Application Support/Lectern`

@@ -301,7 +301,7 @@ class DriveService extends EventEmitter {
       const cached = this.store.data.lessons[id];
       const items = cached ? cached.items : [];
       const meta = { duration: items.reduce((s, l) => s + (l.duration || 0), 0), modules: new Set(items.map((l) => l.section).filter(Boolean)).size };
-      return { id, title: f.name, source: 'drive', index: true, count: cached ? items.length : null, meta, username: '', isGroup: false, participants: 0 };
+      return { id, title: f.name, source: 'drive', index: true, count: cached ? items.length : null, meta, username: '', isGroup: false, participants: 0, hidden: !!((this.store.data.hidden || {})[id] || {}).on };
     });
     if (this.connected()) {
       (async () => {

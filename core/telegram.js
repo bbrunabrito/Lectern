@@ -161,6 +161,7 @@ class TelegramService extends Emitter {
     try { if (this.client) await this.client.disconnect(); } catch {}
     this.client = null;
     this.loggedIn = false;
+    this._dialogList = null;
     this.dialogs.clear();
     this._msgCache.clear();
     this._chunks.clear();
@@ -174,8 +175,14 @@ class TelegramService extends Emitter {
   }
 
   // ---------- canais = módulos
-  async _loadDialogs() {
-    const list = await this.client.getDialogs({ limit: 1000 });
+  // A lista completa custa vários pedidos e o Telegram limita repetições: `cached` reaproveita a última lida,
+  // e chamadas ao mesmo tempo dividem o mesmo pedido.
+  async _loadDialogs({ cached = false } = {}) {
+    if (!cached || !this._dialogList) {
+      this._dialogReq ||= this.client.getDialogs({ limit: 1000 }).finally(() => { this._dialogReq = null; });
+      this._dialogList = await this._dialogReq;
+    }
+    const list = this._dialogList;
     this.dialogs.clear();
     const includeGroups = !!this.store.data.settings.includeGroups;
     const out = [];
@@ -196,8 +203,9 @@ class TelegramService extends Emitter {
   }
 
   // Só canais com mensagem de índice viram módulos. `index`: true | false | null (ainda verificando).
-  async listCourses() {
-    const courses = await this._loadDialogs();
+  // `cached`: só reaplica tipo, visibilidade e grupos sobre a lista já lida (usado ao reclassificar canais).
+  async listCourses({ cached = false } = {}) {
+    const courses = await this._loadDialogs({ cached });
     const now = Date.now();
     this._indexQueue = [];
     this._countQueue = [];
@@ -212,6 +220,7 @@ class TelegramService extends Emitter {
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'none') { c.kind = null; c.index = false; } // "Não mostrar" vale até para canal com índice
       if (((this.store.data.kinds || {})[c.id] || {}).kind === 'comic') { c.kind = 'comic'; c.index = false; c.library = false; } // canal de quadrinhos
       const picked = ((this.store.data.kinds || {})[c.id] || {}).kind;
+      if (picked === 'course') { c.kind = 'course'; c.index = true; } // escolhido à mão: abre como curso mesmo sem mensagem de índice
       if (picked === 'photos' || picked === 'audio') { c.kind = picked; c.index = false; c.library = false; } // galeria de fotos e player de áudio
       if (picked === 'news' || picked === 'deals' || picked === 'recipes' || picked === 'jobs') { c.kind = picked; c.index = false; c.library = false; } // canais de texto (feed): notícias, promoções
       if (picked === 'book') { c.kind = 'comic'; c.reading = 'book'; c.index = false; c.library = false; } // livros: mesma leitura dos quadrinhos (PDF, EPUB, CBZ)
@@ -279,7 +288,7 @@ class TelegramService extends Emitter {
     return kind;
   }
 
-  // Escolhe o tipo do canal. 'course' e 'none' tiram do modo biblioteca.
+  // Escolhe o tipo do canal. 'course' mostra como curso (com ou sem índice); 'none' não mostra.
   setKind(courseId, kind) {
     if (![...MEDIA_KINDS, 'comic', 'book', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio', 'course', 'none'].includes(kind)) throw new Error('tipo inválido: ' + kind);
     (this.store.data.kinds ||= {})[courseId] = { kind, at: Date.now() };
@@ -723,6 +732,7 @@ class TelegramService extends Emitter {
     };
     await Promise.all(Array.from({ length: Math.min(workers, total) }, one));
     if (failed) throw failed;
+    if (got !== size) throw new Error(`arquivo incompleto: ${got} de ${size} bytes`); // melhor avisar que abrir um livro cortado
     return out;
   }
 

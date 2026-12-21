@@ -162,6 +162,42 @@ function get(url, headers = {}) {
     assert.ok(!isIndexText('#cafeina | Dicas para currículos #vagas #ti'));
   });
 
+  await ok('tipo Curso: canal sem índice aparece como curso e lista as aulas; "Sem tipo" tira da lista', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectern-kind-'));
+    const st = new Store(dir, { isEncryptionAvailable: () => false });
+    const svc = new TelegramService({ store: st, dataDir: dir });
+    const vid = (id) => ({ id, date: id, message: 'Aula ' + id, media: { document: { mimeType: 'video/mp4', size: 10, attributes: [{ className: 'DocumentAttributeVideo', duration: 60 }] } } });
+    svc.client = {
+      getDialogs: async () => [{ id: '-1001', isChannel: true, title: 'Canal sem índice', entity: {}, inputEntity: {} }],
+      getMessages: async () => Object.assign([], { total: 2 }),
+      iterMessages: async function* () { yield vid(1); yield vid(2); },
+    };
+    svc._warmed = true;
+    st.data.index['-1001'] = { ok: false, at: Date.now() };
+    const one = async () => (await svc.listCourses())[0];
+    assert.strictEqual((await one()).index, false);
+    svc.setKind('-1001', 'course');
+    const c = await one();
+    assert.strictEqual(c.index, true); assert.strictEqual(c.kind, 'course'); assert.strictEqual(c.library, false);
+    const r = await svc.getLessons('-1001');
+    assert.deepStrictEqual((r.lessons || r.items || r).map((l) => l.title), ['Aula 1', 'Aula 2']);
+    // Reclassificar não pode depender do Telegram: com a lista já lida, nenhum pedido novo sai.
+    let asked = 0;
+    svc.client.getDialogs = async () => { asked++; throw new Error('Request was unsuccessful 5 time(s)'); };
+    for (const k of ['recipes', 'book', 'course', 'series', 'course']) {
+      svc.setKind('-1001', k);
+      assert.strictEqual((await svc.listCourses({ cached: true })).length, 1);
+    }
+    assert.strictEqual(asked, 0);
+    await assert.rejects(() => svc.listCourses(), /unsuccessful/); // recarregar de verdade ainda avisa
+    assert.strictEqual(svc.dialogs.size, 1); // e a lista anterior continua valendo
+    const one2 = async () => (await svc.listCourses({ cached: true }))[0];
+    svc.setKind('-1001', 'none');
+    const n = await one2();
+    assert.strictEqual(n.index, false); assert.strictEqual(n.kind, null);
+    clearTimeout(st._t);
+  });
+
   await ok('índice: mapeia tags para seção e submódulo (inclusive "🪿=>")', () => {
     const m = parseIndex(['Documents', '#Doc001', '= 01 Comece', '#F001', '= 06 Execução', '== 1. O Início', '=== 1. Motivação', '#F013', '== 2. Armas', '#F017 #F018'].join('\n'));
     assert.deepStrictEqual(m.F001, { section: '01 Comece', sub: '' });

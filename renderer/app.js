@@ -113,6 +113,37 @@ const I = {
 const BAR_COLORS = ['var(--ok)', 'var(--purple)', 'var(--accent)', 'var(--orange)'];
 
 // ---------- helpers
+// Redraws a page touching only what changed. Rebuilding everything on each background event made
+// images reload and entrance animations restart, so the page kept flashing.
+function paint(el, page, html) {
+  if (el._page !== page || !el.firstChild || el._first !== el.firstChild) el.innerHTML = html; // another page was here
+  else {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    syncChildren(el, tpl.content);
+  }
+  el._page = page; el._first = el.firstChild;
+}
+const nodeKey = (n) => (n.nodeType === 1 && n.dataset && n.dataset.id) || '';
+const sameKind = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.nodeType !== 1 || (a.classList[0] || '') === (b.classList[0] || ''));
+function syncChildren(old, next) {
+  const keyed = new Map();
+  for (const k of old.children) if (nodeKey(k)) keyed.set(nodeKey(k), k);
+  let cur = old.firstChild;
+  for (const n of [...next.childNodes]) {
+    const key = nodeKey(n);
+    let m = null;
+    if (key) { m = keyed.get(key) || null; keyed.delete(key); }
+    else for (m = cur; m && (nodeKey(m) || !sameKind(m, n)); m = m.nextSibling);
+    if (!m || !sameKind(m, n)) { old.insertBefore(n, cur); continue; }
+    if (m === cur) cur = cur.nextSibling; else old.insertBefore(m, cur);
+    if (m.nodeType !== 1) { if (m.nodeValue !== n.nodeValue) m.nodeValue = n.nodeValue; continue; }
+    for (const a of [...m.attributes]) if (!n.hasAttribute(a.name)) m.removeAttribute(a.name);
+    for (const a of n.attributes) if (m.getAttribute(a.name) !== a.value) m.setAttribute(a.name, a.value);
+    syncChildren(m, n);
+  }
+  while (cur) { const x = cur.nextSibling; cur.remove(); cur = x; }
+}
 function toast(msg, ms = 3500) {
   const el = $('#toast'); el.textContent = msg; el.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), ms);
@@ -227,14 +258,18 @@ api.onEvent((ev) => {
     enterApp();
   } else if (ev.type === 'course-index') {
     const c = state.courses.find((x) => x.id === ev.id);
-    if (c && ev.ok != null) c.index = ev.ok;
+    if (c && ev.ok != null) {
+      const auto = !c.kind || (c.kind === 'course' && c.hasIndex);
+      c.hasIndex = ev.ok;
+      if (auto) { c.index = ev.ok; c.kind = ev.ok ? 'course' : null; } // a type picked by hand wins
+    }
     state.scan = ev.pending > 0 ? { done: ev.done, total: ev.total } : null;
     renderSoon();
   } else if (ev.type === 'drive-disconnected') {
     toast(t('drive.expired'), 8000);
   } else if (ev.type === 'course-count') {
     const c = state.courses.find((x) => x.id === ev.id);
-    if (c) { c.count = ev.count; renderSoon(); }
+    if (c && c.count !== ev.count) { c.count = ev.count; renderSoon(); }
   } else if (ev.type === 'drive-progress') {
     // Reading Drive folders: show how many folders/videos were found so far.
     const el = $('#loadNote');
@@ -249,13 +284,14 @@ api.onEvent((ev) => {
   }
 });
 
-// Batches many events in a row into a single redraw of the lists.
+// Batches background events into at most one redraw per second.
 function renderSoon() {
-  clearTimeout(renderSoon._t);
+  if (renderSoon._t) return;
   renderSoon._t = setTimeout(() => {
-    if (state.view && ['home', 'courses', 'progress'].includes(state.view.type)) renderPage();
+    renderSoon._t = null;
+    if (state.view && ['home', 'courses', 'progress', 'library', ...SHELVES].includes(state.view.type)) renderPage();
     else renderRail();
-  }, 150);
+  }, 1000);
 }
 
 function loginError(m) {
@@ -317,7 +353,7 @@ async function refreshDriveStatus() {
 }
 
 async function loadCourses() {
-  go(state.view && ['courses', 'progress'].includes(state.view.type) ? state.view.type : 'home');
+  go(state.view && ['courses', 'progress', ...SHELVES].includes(state.view.type) ? state.view.type : 'home');
   $('#content').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   try {
     const [courses, prog] = await Promise.all([api.listCourses(), api.getProgress()]);
@@ -328,14 +364,21 @@ async function loadCourses() {
   renderPage();
 }
 
+// Series, movies and books have their own pages; everything else lives in My courses.
+const SHELF_OF = { series: 'series', anime: 'series', movie: 'movies', comic: 'books' };
+const SHELVES = ['series', 'movies', 'books'];
+const shelfOf = (c) => (c && SHELF_OF[c.kind]) || 'courses';
+const UNIT_KEYS = { series: ['card.episodes', 'resume.episodes'], movies: ['card.movies', 'resume.movies'] };
+const countText = (c) => t((UNIT_KEYS[shelfOf(c)] || ['card.lessons'])[0], { n: c.count });
+const doneText = (c, p) => t((UNIT_KEYS[shelfOf(c)] || [0, 'resume.done'])[1], { done: p.done, total: p.total });
 function visibleCourses() {
-  // Only channels with a course index message (plus Drive folders).
-  return state.courses.filter((c) => c.index === true && c.count !== 0 && !c.hidden);
+  // Channels with a course index message or a type picked by hand, plus Drive folders.
+  return state.courses.filter((c) => !c.hidden && (c.kind === 'comic' || (c.index === true && c.count !== 0)));
 }
 function matchesQuery(c) { const q = state.query.trim().toLowerCase(); return !q || courseTitle(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q); }
 
 // ---------- navigation
-const TITLE_KEYS = { home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account', explore: 'nav.explore' };
+const TITLE_KEYS = { series: 'nav.series', movies: 'nav.movies', books: 'nav.books', home: 'nav.home', courses: 'nav.courses', progress: 'nav.progress', drive: 'nav.drive', library: 'nav.library', account: 'nav.account', explore: 'nav.explore' };
 // Leaving the course page turns the player off (otherwise it keeps playing hidden).
 function stopPlayer() {
   if (cast) stopCast(); // sem a página do curso não há como controlar a TV
@@ -345,22 +388,63 @@ function stopPlayer() {
   video = null;
 }
 
+// ---- History: the Back button returns to the screen before (like a browser)
+// Each screen records where it is; going back reopens that entry without recording it again.
+const nav = { stack: [], restoring: false };
+function navPush(entry) {
+  if (nav.restoring) return;
+  const top = nav.stack[nav.stack.length - 1];
+  if (top && JSON.stringify(top) === JSON.stringify(entry)) return;
+  nav.stack.push(entry);
+  if (nav.stack.length > 60) nav.stack.shift();
+  navButton();
+}
+function navButton() { const b = $('#btnBack'); if (b) b.classList.toggle('hidden', nav.stack.length < 2); }
+function navOpen(e) {
+  if (e.t === 'page') return go(e.page);
+  if (e.t === 'drive') return openDrive(e);
+  const course = state.courses.find((x) => x.id === e.id);
+  if (!course) return go('home');
+  if (e.t === 'course') return openCourse(e.id);
+  if (e.t === 'comics') return openComicList(course);
+  if (e.t === 'issue') return comicCtx && comicCtx.course.id === e.id && comicCtx.comics[e.idx] ? openComicIssue(e.idx) : openComicList(course);
+}
+function navBack() {
+  if (nav.stack.length < 2) return;
+  nav.stack.pop();
+  nav.restoring = true; // the open functions record their entry before any await, so this only skips that one
+  try { navOpen(nav.stack[nav.stack.length - 1]); } finally { nav.restoring = false; navButton(); }
+}
+// A breadcrumb that points to the screen right before works like Back (true), instead of adding a step.
+function navUpIs(entry) {
+  const prev = nav.stack[nav.stack.length - 2];
+  if (nav.restoring || !prev || JSON.stringify(prev) !== JSON.stringify(entry)) return false;
+  navBack();
+  return true;
+}
+$('#btnBack').onclick = () => navBack();
+document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); navBack(); } });
+window.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); navBack(); } }); // mouse "back" side button
+
 function go(page, opts = {}) {
   stopPlayer();
+  if (page !== 'drive') navPush({ t: 'page', page });
   $('#userMenu').classList.add('hidden');
   if (page === 'drive') return openDrive();
   state.view = { type: page };
   if (!opts.keepQuery) { state.query = ''; $('#search').value = ''; }
   const app = $('#screen-main'); app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
+  clearTimeout(go._t); go._t = setTimeout(() => app.classList.remove('enter'), 900); // later redraws must not replay the entrance
   renderPage();
 }
 
 function renderChrome() {
   const v = state.view ? state.view.type : 'home';
-  $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === (v === 'course' ? 'courses' : v)));
+  $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === (v === 'course' ? shelfOf(state.view.course) : v)));
   $('#pageTitle').textContent = v === 'course' ? courseTitle(state.view.course) : (TITLE_KEYS[v] ? t(TITLE_KEYS[v]) : 'Lectern');
-  $('#search').placeholder = v === 'course' ? t('top.searchLesson') : t('top.searchCourse');
+  $('#search').placeholder = v === 'course' ? t('top.searchLesson') : t({ series: 'top.searchSeries', movies: 'top.searchMovies', books: 'top.searchBooks' }[v] || 'top.searchCourse');
   $('.body').classList.toggle('no-rail', v === 'course');
+  $('.topbar .search').classList.toggle('hidden', v === 'library'); // that page has its own search
   renderRail();
 }
 
@@ -369,6 +453,7 @@ function renderPage() {
   renderChrome();
   if (v === 'home') renderHome();
   else if (v === 'courses') renderCourses();
+  else if (SHELVES.includes(v)) renderShelf(v);
   else if (v === 'progress') renderProgress();
   else if (v === 'library') renderLibrary();
   else if (v === 'account') renderAccount();
@@ -380,8 +465,8 @@ $('#search').oninput = (e) => {
   state.query = e.target.value;
   const v = state.view && state.view.type;
   if (v === 'course') renderOutline();
-  else if (v === 'home' && state.query) { state.view = { type: 'courses' }; state.tab = 'all'; renderPage(); }
-  else if (v === 'courses' || v === 'home') renderPage();
+  else if (v === 'home' && state.query) { state.view = { type: 'courses', everywhere: true }; state.tab = 'all'; renderPage(); } // from Home, search every page
+  else if (v === 'courses' || v === 'home' || SHELVES.includes(v)) renderPage();
 };
 $('#btnUser').onclick = (e) => { e.stopPropagation(); $('#userMenu').classList.toggle('hidden'); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.menuwrap')) $('#userMenu').classList.add('hidden'); });
@@ -431,12 +516,12 @@ function renderRail() {
   }).join('');
   const m0 = now.toLocaleDateString(LANG, { month: 'long', year: 'numeric' }); const month = m0[0].toUpperCase() + m0.slice(1);
   const prog = inProgress();
-  rail.innerHTML = `
+  paint(rail, 'rail', `
     <div class="rail-sec"><div class="head"><h3>${esc(month)}</h3></div><div class="rbox week">${week}</div></div>
     <div class="rail-sec"><div class="head"><h3>${esc(t('rail.numbers'))}</h3></div>
       <div class="stats"><div class="stat"><b>${act.lessonsDone}</b><span>${esc(t('rail.lessonsWatched'))}</span></div><div class="stat"><b>${Math.round(act.secs / 3600)}h</b><span>${esc(t('rail.studyHours'))}</span></div><div class="stat"><b>${prog.length}</b><span>${esc(t('rail.inProgressN'))}</span></div></div></div>
     <div class="rail-sec"><div class="head"><h3>${esc(t('rail.inProgress'))}</h3><a data-go="progress">${esc(t('rail.seeAll'))} ${I.chevR}</a></div>
-      <div class="rbox lp">${prog.slice(0, 5).map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span class="r">${p.pct}%${dismissBtn(c)}</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 3)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('') || `<p class="muted tiny" style="margin:0">${esc(t('rail.empty'))}</p>`}</div></div>`;
+      <div class="rbox lp">${prog.slice(0, 5).map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span class="r">${p.pct}%${dismissBtn(c)}</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 3)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('') || `<p class="muted tiny" style="margin:0">${esc(t('rail.empty'))}</p>`}</div></div>`);
   $$('#rail [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
   bindDismiss($('#rail'));
   $$('#rail [data-go]').forEach((el) => el.onclick = () => go(el.dataset.go));
@@ -446,28 +531,29 @@ function renderRail() {
 function courseCard(c) {
   const p = courseProgress(c);
   const m = c.meta || {};
+  const book = c.kind === 'comic'; // reading is tracked per issue, so there is no channel progress to show
   const desc = [
     c.source === 'drive' ? 'Google Drive' : '',
-    m.modules ? t('card.modules', { n: m.modules }) : '',
-    c.count != null ? t('card.lessons', { n: c.count }) : t('card.counting'),
-    fmtTotal(m.duration),
+    m.modules && shelfOf(c) === 'courses' ? t('card.modules', { n: m.modules }) : '',
+    c.kind === 'comic' ? t(c.reading === 'book' ? 'kind.book' : 'comics.label') : c.count != null ? countText(c) : t(shelfOf(c) === 'courses' ? 'card.counting' : 'card.countingVideos'),
+    book ? '' : fmtTotal(m.duration),
   ].filter(Boolean).join(' · ');
   const status = p.pct === 100 ? t('status.done') : p.started ? t('status.doing') : t('status.new');
   return `<div class="ccard" data-id="${esc(c.id)}">
     <div class="cover" style="background:${colorFor(c.title)}">${c.source === 'drive' ? I.folder : esc(initials(courseTitle(c)))}${coverImg(c)}
-      ${c.count != null ? `<span class="pill ${p.pct === 100 ? '' : 'accent'}">${p.pct}%</span>` : ''}${favBtn('c:' + c.id)}
-      <div class="when">${p.lastAt ? `${esc(t('card.lastAccess'))}<b>${fmtDay(p.lastAt)}</b>` : esc(t('card.notStarted'))}</div></div>
+      ${c.count != null && !book ? `<span class="pill ${p.pct === 100 ? '' : 'accent'}">${p.pct}%</span>` : ''}${favBtn('c:' + c.id)}
+      ${book ? '' : `<div class="when">${p.lastAt ? `${esc(t('card.lastAccess'))}<b>${fmtDay(p.lastAt)}</b>` : esc(t('card.notStarted'))}</div>`}</div>
     <div class="info">
       <div class="row1"><h3>${esc(courseTitle(c))}</h3></div>
       <p>${esc(desc)}</p>
-      <div class="foot"><span class="tag ${p.pct === 100 ? 'ok' : p.started ? 'doing' : ''}">${esc(status)}</span><span class="arrow-btn">${I.arrow}</span></div>
+      <div class="foot">${book ? '' : `<span class="tag ${p.pct === 100 ? 'ok' : p.started ? 'doing' : ''}">${esc(status)}</span>`}<span class="arrow-btn">${I.arrow}</span></div>
     </div></div>`;
 }
 
 function resumeCard(c, p) {
   return `<div class="rcard" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
     <div class="top"><span class="pill">${c.source === 'drive' ? 'Drive' : 'Telegram'}</span><span class="spacer"></span><span class="pill accent">${p.pct}%</span>${dismissBtn(c)}</div>
-    <div class="bottom"><b>${esc(courseTitle(c))}</b><small>${esc(t('resume.done', { done: p.done, total: p.total }))}</small><div class="thin"><i style="width:${p.pct}%"></i></div></div></div>`;
+    <div class="bottom"><b>${esc(courseTitle(c))}</b><small>${esc(doneText(c, p))}</small><div class="thin"><i style="width:${p.pct}%"></i></div></div></div>`;
 }
 
 // "Remove from In progress": hides the course from the in-progress lists without deleting progress.
@@ -497,12 +583,13 @@ function bindCards(root = $('#content')) {
 function heroCard(c, p) {
   return `<div class="dh-hero" data-id="${esc(c.id)}"><div class="bg" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c)}</div>
     <div class="dh-body"><div class="dh-eyebrow">${esc(t('home.continue'))}</div><h2>${esc(courseTitle(c))}</h2>
-    <p class="dh-sub">${esc(t('resume.done', { done: p.done, total: p.total }))} · ${p.pct}%</p>
+    <p class="dh-sub">${esc(doneText(c, p))} · ${p.pct}%</p>
     <div class="thin"><i style="width:${p.pct}%"></i></div>
     <button class="dh-play" type="button">${I.play || '▶'} ${esc(t('home.continue'))}</button></div></div>`;
 }
 function renderHome() {
-  const list = visibleCourses();
+  const all = visibleCourses();
+  const list = all.filter((c) => shelfOf(c) === 'courses');
   const prog = inProgress();
   const first = state.me && state.me.name ? state.me.name.split(' ')[0] : '';
   let html = `<div class="hello"><h2>${esc(first ? t('home.helloName', { name: first }) : t('home.hello'))}</h2><span class="muted">${esc(prog.length ? t('home.continueSub') : t('home.startSub'))}</span></div>`;
@@ -514,10 +601,14 @@ function renderHome() {
   const shown = new Set(prog.slice(0, 9).map((x) => x.c.id));
   const rest = list.filter((c) => !shown.has(c.id));
   const recent = (rest.length ? rest : list).slice(0, 8);
-  html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
-  html += recent.length ? `<div class="dh-row wide">${recent.map(courseCard).join('')}</div>` : (state.scan ? '' : emptyCourses());
+  html += `<div class="dh-shelf"><div class="sec-head"><h2>${esc(t('home.yourCourses'))}</h2><a data-go="library" class="pick">${esc(t('home.pick'))}</a><a data-go="courses">${esc(t('home.seeAll', { n: list.length }))} ${I.chevR}</a></div>${scanNote()}`;
+  html += recent.length ? `<div class="dh-row wide">${recent.map(courseCard).join('')}</div>` : (state.scan || all.length ? '' : emptyCourses());
   html += '</div>';
-  $('#content').innerHTML = html;
+  for (const s of SHELVES) {
+    const items = all.filter((c) => shelfOf(c) === s);
+    if (items.length) html += `<div class="dh-shelf" data-id="shelf:${s}"><div class="sec-head"><h2>${esc(t(TITLE_KEYS[s]))}</h2><a data-go="${s}">${esc(t('home.seeAll', { n: items.length }))} ${I.chevR}</a></div><div class="dh-row wide">${items.slice(0, 8).map(courseCard).join('')}</div></div>`;
+  }
+  paint($('#content'), 'home', html);
   bindCards();
   $$('.dh-hero', $('#content')).forEach((el) => el.onclick = () => openCourse(el.dataset.id));
   bindDismiss($('#content'));
@@ -537,15 +628,28 @@ const TABS = [
 ];
 const tabLabel = (k, key) => (key ? t(key) : k === 'tg' ? 'Telegram' : 'Google Drive');
 function renderCourses() {
-  const all = visibleCourses().filter(matchesQuery).map((c) => ({ c, p: courseProgress(c) }));
+  const everywhere = state.view.everywhere && state.query;
+  const all = visibleCourses().filter((c) => (everywhere || shelfOf(c) === 'courses') && matchesQuery(c)).map((c) => ({ c, p: courseProgress(c) }));
   const tab = TABS.find((x) => x[0] === state.tab) || TABS[0];
   const list = all.filter(({ c, p }) => tab[2](c, p))
     .sort((a, b) => (b.p.lastAt - a.p.lastAt) || courseTitle(a.c).localeCompare(courseTitle(b.c), LANG));
   let html = `<div class="tabs-line">${TABS.map(([k, key, f]) => `<span class="t ${k === tab[0] ? 'on' : ''}" data-tab="${k}">${esc(tabLabel(k, key))}<small>${all.filter(({ c, p }) => f(c, p)).length}</small></span>`).join('')}</div>${scanNote()}`;
   html += list.length ? `<div class="cgrid">${list.map(({ c }) => courseCard(c)).join('')}</div>` : (state.query ? `<div class="empty">${esc(t('courses.noMatch'))}</div>` : state.scan ? '' : emptyCourses());
-  $('#content').innerHTML = html;
+  paint($('#content'), 'courses', html);
   $$('#content [data-tab]').forEach((el) => el.onclick = () => { state.tab = el.dataset.tab; renderCourses(); });
   bindCards();
+}
+
+// ---------- Series, Movies and Books
+function renderShelf(shelf) {
+  const all = visibleCourses().filter((c) => shelfOf(c) === shelf);
+  const list = all.filter(matchesQuery).map((c) => ({ c, at: courseProgress(c).lastAt }))
+    .sort((a, b) => (b.at - a.at) || courseTitle(a.c).localeCompare(courseTitle(b.c), LANG));
+  const empty = all.length ? `<div class="empty">${esc(t('shelf.noMatch'))}</div>`
+    : `<div class="empty">${esc(t('shelf.empty.' + shelf))}<br><button type="button" class="btn primary small" data-go="library">${esc(t('nav.library'))}</button></div>`;
+  paint($('#content'), shelf, list.length ? `<div class="cgrid">${list.map(({ c }) => courseCard(c)).join('')}</div>` : empty);
+  bindCards();
+  $$('#content [data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
 }
 
 // ---------- Online account (sync)
@@ -639,20 +743,109 @@ async function loadAfterSync() {
   renderAccount();
 }
 
-// ---------- Libraries (movie/series channels without a course index)
+// ---------- Choose channels: what shows up in the app, and as what
+const MEDIA_KINDS = ['video', 'movie', 'series', 'anime', 'sports'];
+const FEED_KINDS = ['news', 'deals', 'recipes', 'jobs', 'photos', 'audio'];
+const KIND_KEYS = { course: 'kind.course', video: 'kind.video', movie: 'kind.movie', series: 'kind.series', anime: 'kind.anime', sports: 'kind.sports', comic: 'comics.label', book: 'kind.book', news: 'kind.news', deals: 'kind.deals', recipes: 'kind.recipes', jobs: 'kind.jobs', photos: 'kind.photos', audio: 'kind.audio' };
+const pick = { q: '', f: 'all' };
+const kindOf = (c) => (c.reading === 'book' ? 'book' : c.kind || '');
+const isOn = (c) => !c.hidden && (c.source === 'drive' || !!kindOf(c));
+
+// Mirrors in memory what the main process saves, so the switch answers right away.
+function applyKind(c, kind) {
+  c.reading = kind === 'book' ? 'book' : undefined;
+  c.library = MEDIA_KINDS.includes(kind);
+  c.kind = kind === 'book' ? 'comic' : kind === 'none' ? null : kind;
+  c.index = c.library || c.kind === 'course';
+  c.count = null;
+}
+// Channels whose type changed need a new count; the list is read again once the person stops clicking.
+function refreshChannelsSoon(ms = 1500) {
+  const run = refreshChannelsSoon._n = (refreshChannelsSoon._n || 0) + 1;
+  clearTimeout(refreshChannelsSoon._t);
+  refreshChannelsSoon._t = setTimeout(async () => {
+    try {
+      const list = await api.listCourses({ cached: true }); // asking Telegram on every change hits its rate limit
+      if (run !== refreshChannelsSoon._n) return; // something else changed meanwhile
+      state.courses = list;
+      const pending = list.filter((c) => c.index == null).length;
+      state.scan = pending ? { done: 0, total: pending } : null;
+    } catch (e) { toast(t('err.loadChannels', { msg: e.message }), 6000); }
+    state.picking = false;
+    renderSoon();
+  }, ms);
+}
+async function setChannelKind(c, kind) {
+  await api.setKind(c.id, kind || 'none');
+  applyKind(c, kind || 'none');
+  refreshChannelsSoon();
+}
+async function setChannelShown(c, on) {
+  if (on && c.source !== 'drive' && !kindOf(c)) await setChannelKind(c, 'course'); // works without an index too: lessons in posting order
+  await api.setHidden(c.id, !on);
+  c.hidden = !on;
+}
+
 function renderLibrary() {
-  const chans = state.courses.filter((c) => c.source !== 'drive');
-  const rows = chans.slice().sort((a, b) => a.title.localeCompare(b.title, LANG)).map((c) => `<div class="lib-row"><span class="lib-av" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}</span><span class="lib-name">${esc(nice(c.title))}</span><label class="check"><input type="checkbox" data-lib="${esc(c.id)}" ${c.library ? 'checked' : ''}> <span>${esc(t('lib.asLibrary'))}</span></label><select class="lib-kind" data-kind="${esc(c.id)}" aria-label="${esc(t('kind.label'))}">${[['', 'kind.none'], ['comic', 'comics.label'], ['book', 'kind.book'], ['news', 'kind.news'], ['deals', 'kind.deals'], ['recipes', 'kind.recipes'], ['jobs', 'kind.jobs'], ['photos', 'kind.photos'], ['audio', 'kind.audio']].map(([v, k]) => `<option value="${v}" ${(c.reading === 'book' ? 'book' : ['comic', 'news', 'deals', 'recipes', 'jobs', 'photos', 'audio'].includes(c.kind) ? c.kind : '') === v ? 'selected' : ''}>${esc(t(k))}</option>`).join('')}</select></div>`).join('');
-  $('#content').innerHTML = `<p class="muted">${esc(t('lib.help'))}</p><div class="lib-list">${rows || `<div class="empty">${esc(t('lib.empty'))}</div>`}</div>`;
-  $$('#content [data-kind]').forEach((el) => el.onchange = async () => {
-    await api.setKind(el.dataset.kind, el.value || 'course');
-    state.courses = await api.listCourses();
-    renderLibrary();
-  });
-  $$('#content [data-lib]').forEach((el) => el.onchange = async () => {
-    await api.setLibrary(el.dataset.lib, el.checked);
-    const c = state.courses.find((x) => x.id === el.dataset.lib);
-    if (c) { c.library = el.checked; c.index = el.checked ? true : null; c.count = null; }
+  const all = state.courses.slice().sort((a, b) => courseTitle(a).localeCompare(courseTitle(b), LANG));
+  const tests = { all: () => true, on: isOn, off: (c) => c.hidden, none: (c) => c.source !== 'drive' && !kindOf(c), drive: (c) => c.source === 'drive' };
+  for (const k of Object.keys(KIND_KEYS)) tests['k:' + k] = (c) => c.source !== 'drive' && kindOf(c) === k;
+  const n = (f) => all.filter(tests[f]).length;
+  const chips = [['all', t('pick.all')], ['on', t('pick.on')], ['off', t('pick.off')], ['none', t('pick.none')], ['drive', 'Google Drive'], ...Object.entries(KIND_KEYS).map(([k, key]) => ['k:' + k, t(key)])]
+    .filter(([f]) => ['all', 'on', 'off'].includes(f) || f === pick.f || n(f));
+  const q = pick.q.trim().toLowerCase();
+  const list = all.filter((c) => tests[pick.f](c) && (!q || c.title.toLowerCase().includes(q) || courseTitle(c).toLowerCase().includes(q)));
+  const canShow = list.filter((c) => c.hidden && (c.source === 'drive' || kindOf(c)));
+  const canHide = list.filter(isOn);
+  const detail = (c) => {
+    if (c.source === 'drive') return 'Google Drive';
+    const where = c.isGroup ? t('pick.group') : t('pick.channel');
+    if (!kindOf(c)) return where + ' · ' + (c.index == null ? t('pick.checking') : t('pick.noIndex'));
+    return where + (c.index && c.count === 0 ? ' · ' + t('pick.noVideos') : c.index && c.count ? ' · ' + countText(c) : '');
+  };
+  const row = (c) => {
+    const on = isOn(c), k = kindOf(c);
+    const opts = c.source === 'drive' ? '' : ['', ...Object.keys(KIND_KEYS)]
+      .map((x) => `<option value="${x}"${x === k ? ' selected' : ''}>${esc(x ? t(KIND_KEYS[x]) : t('pick.noKind'))}</option>`).join('');
+    return `<div class="lib-row${on ? '' : ' off'}" data-id="${esc(c.id)}"><span class="lib-av" style="background:${colorFor(c.title)}">${esc(initials(courseTitle(c)))}${coverImg(c, 'a')}</span>
+      <div class="lib-name"><b title="${esc(c.title)}">${esc(courseTitle(c))}</b><small>${esc(detail(c))}</small></div>
+      ${opts ? `<select class="lib-kind" aria-label="${esc(t('kind.label'))}">${opts}</select>` : ''}
+      <button class="switch${on ? ' on' : ''}" type="button" role="switch" aria-checked="${on}" aria-label="${esc(t('pick.show', { name: courseTitle(c) }))}"><i></i></button></div>`;
+  };
+  const el = $('#content');
+  paint(el, 'library', `<div class="pick-head"><p class="muted">${esc(t('pick.help'))}</p>
+    <div class="pick-bar"><input id="pickQ" type="text" autocomplete="off" placeholder="${esc(t('pick.search'))}"><label class="check"><input type="checkbox" id="pickGroups"> <span>${esc(t('menu.groups'))}</span></label>${state.picking ? '<span class="spinner"></span>' : ''}</div>
+    <div class="pick-chips">${chips.map(([f, name]) => `<button type="button" class="ex-chip${pick.f === f ? ' on' : ''}" data-id="f:${f}" aria-pressed="${pick.f === f}">${esc(name)} <small>${n(f)}</small></button>`).join('')}</div>
+    <div class="pick-bulk"><span class="muted">${esc(t('pick.listed', { n: list.length }))}</span><span class="spacer"></span><button type="button" class="btn small" id="pickShow"${canShow.length ? '' : ' disabled'}>${esc(t('pick.showAll', { n: canShow.length }))}</button><button type="button" class="btn small" id="pickHide"${canHide.length ? '' : ' disabled'}>${esc(t('pick.hideAll', { n: canHide.length }))}</button></div></div>
+    <div class="lib-list">${list.map(row).join('') || `<div class="empty">${esc(t('lib.empty'))}</div>`}</div>`);
+  const fail = (e) => { toast(t('pick.err', { msg: e.message }), 6000); };
+  const redraw = () => { if (state.view && state.view.type === 'library') renderLibrary(); renderRail(); };
+  const input = $('#pickQ'); if (input !== document.activeElement) input.value = pick.q;
+  input.oninput = () => { pick.q = input.value; renderLibrary(); };
+  const groups = $('#pickGroups'); groups.checked = !!state.settings.includeGroups;
+  groups.onchange = async () => {
+    state.settings = await api.setSettings({ includeGroups: groups.checked });
+    $('#optGroups').checked = groups.checked;
+    state.picking = true; redraw(); refreshChannelsSoon(0);
+  };
+  $$('.pick-chips [data-id]', el).forEach((b) => b.onclick = () => { pick.f = b.dataset.id.slice(2); renderLibrary(); });
+  const bulk = (items, on) => async () => {
+    try { await Promise.all(items.map((c) => setChannelShown(c, on))); toast(t(on ? 'pick.shownN' : 'pick.hiddenN', { n: items.length })); } catch (e) { fail(e); }
+    redraw();
+  };
+  $('#pickShow').onclick = bulk(canShow, true);
+  $('#pickHide').onclick = bulk(canHide, false);
+  const byId = new Map(list.map((c) => [c.id, c]));
+  $$('.lib-row', el).forEach((r) => {
+    const c = byId.get(r.dataset.id);
+    $('.switch', r).onclick = async () => { try { await setChannelShown(c, !isOn(c)); } catch (e) { fail(e); } redraw(); };
+    const sel = $('select', r);
+    if (!sel) return;
+    if (sel !== document.activeElement) sel.value = kindOf(c); // a select the person used ignores the "selected" attribute
+    sel.onchange = async () => {
+      try { await setChannelKind(c, sel.value); if (sel.value && c.hidden) await setChannelShown(c, true); } catch (e) { fail(e); }
+      redraw();
+    };
   });
 }
 
@@ -668,7 +861,7 @@ function renderProgress() {
   html += `<div class="sec-head"><h2>${esc(t('prog.byCourse'))}</h2></div>`;
   html += started.length ? `<div class="rbox lp">${started.map(({ c, p }, i) => `<div class="lp-item" data-id="${esc(c.id)}"><div class="t"><span>${esc(courseTitle(c))}</span><span class="r">${p.done}/${p.total} · ${p.pct}%${dismissBtn(c)}</span></div><div class="lp-bar"><i style="width:${Math.max(p.pct, 2)}%;background:${BAR_COLORS[i % 4]}"></i></div></div>`).join('')}</div>`
     : `<div class="empty">${esc(t('prog.empty'))}</div>`;
-  $('#content').innerHTML = html;
+  paint($('#content'), 'progress', html);
   $$('#content [data-id]').forEach((el) => el.onclick = () => openCourse(el.dataset.id));
   bindDismiss($('#content'));
 }
@@ -676,9 +869,10 @@ function renderProgress() {
 // ---------- Google Drive (folders become courses)
 const ROOT_KEYS = { root: 'drive.root', shared: 'drive.shared', drives: 'drive.drives' };
 
-async function openDrive() {
+async function openDrive(at) {
   stopPlayer();
-  state.view = { type: 'drive', root: 'root', trail: [], items: null, status: null };
+  state.view = { type: 'drive', root: (at && at.root) || 'root', trail: at && at.trail ? at.trail.map((x) => ({ ...x })) : [], items: null, status: null };
+  navPush({ t: 'drive', root: state.view.root, trail: state.view.trail });
   renderChrome();
   await refreshDrive();
 }
@@ -695,6 +889,7 @@ function driveWhere() { const v = state.view; return v.trail.length ? v.trail[v.
 
 async function loadDriveFolder() {
   const v = state.view; const where = driveWhere();
+  navPush({ t: 'drive', root: v.root, trail: v.trail.map((x) => ({ ...x })) });
   v.items = null; v.error = null; renderDriveList();
   try {
     const items = await api.driveBrowse(where);
@@ -803,6 +998,7 @@ async function openCourse(id, lessonId) {
   const course = state.courses.find((c) => c.id === id);
   if (!course) return;
   if (course.kind === 'comic') return openComics(course);
+  navPush({ t: 'course', id });
   state.query = ''; $('#search').value = '';
   state.view = { type: 'course', course, lessons: [], modules: [], open: new Set(), current: null, filter: 'all', tab: 'overview', materials: null };
   const view = state.view;
@@ -812,7 +1008,7 @@ async function openCourse(id, lessonId) {
     if (view.tab === 'files') renderTab();
   });
   renderChrome();
-  $('#content').innerHTML = `<div class="crumb"><a data-go="courses">${esc(t('nav.courses'))}</a>${I.chevR}<span>${esc(courseTitle(course))}</span></div>${course.source === 'drive' && course.count == null ? `<div class="scan-note" id="loadNote"><span class="spinner"></span>${esc(t('drive.reading'))}</div>` : ''}<div class="course"><div><div class="skeleton" style="aspect-ratio:16/9;height:auto"></div></div><div class="skeleton" style="height:420px"></div></div>`;
+  $('#content').innerHTML = `<div class="crumb"><a data-go="${shelfOf(course)}">${esc(t(TITLE_KEYS[shelfOf(course)]))}</a>${I.chevR}<span>${esc(courseTitle(course))}</span></div>${course.source === 'drive' && course.count == null ? `<div class="scan-note" id="loadNote"><span class="spinner"></span>${esc(t('drive.reading'))}</div>` : ''}<div class="course"><div><div class="skeleton" style="aspect-ratio:16/9;height:auto"></div></div><div class="skeleton" style="height:420px"></div></div>`;
   try {
     const lessons = await api.getLessons(id, false);
     if (state.view !== view) return;
@@ -857,7 +1053,7 @@ function moduleOf(l) { const v = state.view; return v.modules.find((m) => m.less
 function renderCourse() {
   const v = state.view; const c = v.course;
   $('#content').innerHTML = `
-    <div class="crumb"><a data-go="courses">${esc(t('nav.courses'))}</a>${I.chevR}<span>${esc(courseTitle(c))}</span></div>
+    <div class="crumb"><a data-go="${shelfOf(c)}">${esc(t(TITLE_KEYS[shelfOf(c)]))}</a>${I.chevR}<span>${esc(courseTitle(c))}</span></div>
     <div class="course">
       <div>
         <div class="player"><video id="video" controls controlsList="nodownload" preload="metadata"></video></div>
@@ -885,7 +1081,7 @@ function renderCourse() {
       </div>
     </div>`;
   video = $('#video');
-  $('#content [data-go]').onclick = () => go('courses');
+  $('#content [data-go]').onclick = (e) => go(e.currentTarget.dataset.go);
   $('#chkAuto').checked = !!state.settings.autoNext;
   $('#chkAuto').onchange = async (e) => { state.settings = await api.setSettings({ autoNext: e.target.checked }); };
   $('#rate').value = String(state.settings.rate || 1);

@@ -498,3 +498,45 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--ds-ring); border-c
 .ex-bar-player input[type=range] { flex: 1; accent-color: var(--accent); }
 body.ex-has-bar .main { padding-bottom: 64px; }
 .lib-kind { margin-left: auto; }
+
+/* ---------- escolher canais */
+.pick-head { max-width: 900px; }
+.pick-head > p { margin: 0 0 16px; max-width: 68ch; }
+.pick-bar, .pick-bulk { display: flex; align-items: center; gap: 14px; }
+.pick-bar input[type=text] { flex: 1; max-width: 420px; }
+.pick-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.pick-chips small { opacity: .65; font-weight: 700; margin-left: 2px; }
+.lib-list { max-width: 900px; }
+.lib-row { content-visibility: auto; contain-intrinsic-size: auto 62px; }
+.lib-av { position: relative; overflow: hidden; }
+.lib-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lib-name b, .lib-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-name small { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.lib-row.off .lib-av, .lib-row.off .lib-name { opacity: .5; }
+.lib-kind { width: 150px; flex: none; }
+.switch { width: 44px; height: 26px; flex: none; border: 0; border-radius: 999px; padding: 3px; background: var(--surface3); cursor: pointer; transition: background .15s; }
+.switch i { display: block; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch.on { background: var(--accent); }
+.switch.on i { transform: translateX(18px); }
+.switch:focus-visible { outline: 2px solid var(--accent-h); outline-offset: 2px; }
+.sec-head .pick { margin-left: auto; margin-right: 18px; }
+
+/* busca do Explorar com o mesmo visual dos outros campos */
+.ex-q { background: var(--surface2); border: 1px solid var(--line); color: var(--text); padding: 11px 13px; border-radius: var(--r-sm); font-size: 14px; font-weight: 500; outline: none; width: 240px; }
+
+/* menu com mais itens: rola em janelas baixas */
+.nav-items { min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.nav-items .nav-item { flex: none; }
+.empty .btn { margin-top: 16px; }
+
+/* leitor de livros (EPUB) */
+.book-bar { position: sticky; top: -26px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; margin-bottom: 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.book-bar select { max-width: 340px; min-width: 0; }
+.book-bar #bPct { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+#cText section { margin-bottom: 48px; }
+#cText section img { min-height: 24px; }
+#cText table { border-collapse: collapse; max-width: 100%; display: block; overflow-x: auto; }
+.ex-chip small { opacity: .6; margin-left: 3px; }
+#exCh { max-width: 260px; }
+.ex-note { display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; font-size: 13px; }
+.topbar .back-btn { margin-left: -10px; margin-right: -2px; flex: none; }

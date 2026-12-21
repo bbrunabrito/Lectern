@@ -21,15 +21,29 @@ const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif:
 
 // Abre a lista de edições de um canal de quadrinhos (em páginas; canais grandes têm dezenas de milhares).
 async function openComics(course) {
+  navPush({ t: 'comics', id: course.id });
   comicCtx = { course, comics: [], page: null, progress: {}, search: '', next: 0, done: false, loading: false, seq: 0, filters: { format: '', status: '', sort: 'new' } };
   state.view = { type: 'comics' }; // o filtro de cursos do app.js não deve mexer nesta tela
   state.query = '';
   renderChromeComics();
   $('#search').value = '';
-  $('#search').placeholder = t('comics.search');
+  $('#search').placeholder = t(course.reading === 'book' ? 'top.searchBooks' : 'comics.search');
   $('#content').innerHTML = `<div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
   try { comicCtx.progress = (await api.getComicProgress(course.id)) || {}; } catch {}
   await loadComicsPage(true);
+}
+
+// Volta para a lista do canal: se ela já está carregada, só redesenha (sem baixar de novo).
+function openComicList(course) {
+  if (navUpIs({ t: 'comics', id: course.id })) return;
+  if (!comicCtx || comicCtx.course.id !== course.id || !comicCtx.comics.length) return openComics(course);
+  navPush({ t: 'comics', id: course.id });
+  comicCtx.page = null;
+  state.view = { type: 'comics' };
+  renderChromeComics();
+  $('#search').value = comicCtx.search || '';
+  $('#search').placeholder = t(course.reading === 'book' ? 'top.searchBooks' : 'comics.search');
+  renderComicList();
 }
 
 async function loadComicsPage(reset) {
@@ -67,7 +81,7 @@ $('#search').addEventListener('input', (e) => {
 });
 
 function renderChromeComics() {
-  $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === 'courses'));
+  $$('.nav-item[data-go]').forEach((a) => a.classList.toggle('active', a.dataset.go === 'books'));
   $('#pageTitle').textContent = comicCtx ? courseTitle(comicCtx.course) : '';
   $('.body').classList.toggle('no-rail', true);
   $('#rail').innerHTML = '';
@@ -132,19 +146,26 @@ function renderComicList() {
 async function openComicIssue(idx) {
   const c = comicCtx.comics[idx];
   const saved = comicCtx.progress[String(c.id)];
+  navPush({ t: 'issue', id: comicCtx.course.id, idx });
   comicCtx.page = { idx, cur: saved ? saved.page : 0, pages: [] };
-  $('#content').innerHTML = `<div class="crumb"><a data-back-comics>${esc(courseTitle(comicCtx.course))}</a>${I.chevR}<span>${esc(c.title || c.fileName)}</span></div><div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`;
-  $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
+  const mine = comicCtx.page;
+  // a migalha fica em todas as telas desta edição (carregando, erro), para sempre dar para voltar
+  const crumb = `<div class="crumb"><a data-back-comics>${esc(courseTitle(comicCtx.course))}</a>${I.chevR}<span>${esc(c.title || c.fileName)}</span></div>`;
+  const show = (html) => { $('#content').innerHTML = crumb + html; $('[data-back-comics]').onclick = () => openComicList(comicCtx.course); };
+  show(`<div class="empty"><span class="spinner"></span>${esc(t('comics.loading'))}</div>`);
   if (!['cbz', 'cbr', 'pdf', 'epub'].includes(c.format)) {
-    $('#content').innerHTML = `<div class="empty">${esc(t('comics.unsupported'))}</div>`;
+    show(`<div class="empty">${esc(t('comics.unsupported'))}</div>`);
     return;
   }
   try {
     const bytes = await api.getComicFile(comicCtx.course.id, c.id, c.format);
+    if (!comicCtx || comicCtx.page !== mine) return; // saiu enquanto baixava
     if (c.format === 'epub') {
-      comicCtx.page.epub = await openEpubDesktop(bytes);
-      comicCtx.page.pages = Array.from({ length: comicCtx.page.epub.count }, (_, i) => i);
-      renderComicPage();
+      const ctx = comicCtx, cur = ctx.page;
+      const book = await openEpubDesktop(bytes);
+      if (comicCtx !== ctx || ctx.page !== cur || !state.view || state.view.type !== 'comics') return; // saiu antes de abrir
+      cur.epub = book;
+      await renderBook();
       return;
     }
     if (c.format === 'pdf') {
@@ -159,13 +180,13 @@ async function openComicIssue(idx) {
     const names = Object.keys(zip.files)
       .filter((n) => !zip.files[n].dir && /\.(jpe?g|png|gif|webp)$/i.test(n) && !/__MACOSX|(^|\/)\./.test(n))
       .sort((a, b) => naturalCompare(a, b));
-    if (!names.length) { $('#content').innerHTML = `<div class="empty">${esc(t('comics.noPages'))}</div>`; return; }
+    if (!names.length) { show(`<div class="empty">${esc(t('comics.noPages'))}</div>`); return; }
     comicCtx.page.pages = names;
     comicCtx.page.zip = zip;
     comicCtx.page.cache = new Map();
     renderComicPage();
   } catch (e) {
-    $('#content').innerHTML = `<div class="empty">${esc(t('comics.err'))}<br><span class="tiny">${esc(e.message)}</span></div>`;
+    show(`<div class="empty">${esc(t('comics.err'))}<br><span class="tiny">${esc(e.message)}</span></div>`);
   }
 }
 
@@ -208,17 +229,11 @@ async function renderComicPage() {
         <span class="muted">${p.cur + 1} / ${total}</span>
         <button class="btn" id="cNext">${esc(t('comics.next'))} ›</button>
       </div>
-      <div class="comic-page">${p.epub ? '<article id="cText" class="cr-text"></article>' : p.pdf ? '<canvas id="cImg"></canvas>' : '<img id="cImg" alt="">'}</div>
+      <div class="comic-page">${p.pdf ? '<canvas id="cImg"></canvas>' : '<img id="cImg" alt="">'}</div>
     </div>`;
-  $('[data-back-comics]').onclick = () => { comicCtx.page = null; renderComicList(); };
+  $('[data-back-comics]').onclick = () => openComicList(comicCtx.course);
   $('#cPrev').onclick = () => comicGo(-1);
   $('#cNext').onclick = () => comicGo(1);
-  if (p.epub) {
-    const box = $('#cText');
-    await p.epub.render(p.cur, box);
-    box.onclick = (e) => { const a = e.target.closest && e.target.closest('a[data-spine]'); if (a) { e.preventDefault(); p.cur = Number(a.dataset.spine); saveComicPage(); renderComicPage(); } };
-    return;
-  }
   if (p.pdf) {
     await renderPdfPage($('#cImg'), p.cur);
     return;
@@ -258,7 +273,9 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); comicGo(-1); }
 });
 
-// ---- EPUB: lê o pacote (zip), segue a ordem dos capítulos e mostra cada um como HTML limpo ----
+// ---- EPUB: lê o pacote (zip) e mostra o livro inteiro em rolagem contínua, na ordem dos capítulos ----
+const EPUB_MIMES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
+const VOID_TAGS = /^(area|br|col|hr|img|image|input|link|meta|source|track|wbr)$/i;
 async function openEpubDesktop(bytes) {
   const zip = await JSZip.loadAsync(bytes);
   const dirname = (q) => (q.includes('/') ? q.slice(0, q.lastIndexOf('/') + 1) : '');
@@ -269,43 +286,184 @@ async function openEpubDesktop(bytes) {
     for (const seg of (baseDir + h).split('/')) { if (seg === '..') out.pop(); else if (seg && seg !== '.') out.push(seg); }
     return out.join('/');
   };
-  const file = (q) => zip.file(q);
+  // muitos livros citam "capa.png" e guardam "Capa.PNG"
+  const lower = new Map(Object.keys(zip.files).map((n) => [n.toLowerCase(), n]));
+  const file = (q) => zip.file(q) || (lower.has(q.toLowerCase()) ? zip.file(lower.get(q.toLowerCase())) : null);
   const text = async (q) => { const f = file(q); return f ? f.async('string') : null; };
   const xml = (str) => new DOMParser().parseFromString(str, 'application/xml');
+  const tags = (doc, name) => [...doc.getElementsByTagNameNS('*', name)];
+  // Os capítulos são XHTML: <title/> ou <script/> autofechados, lidos como HTML, engoliriam o resto do capítulo.
+  const html = (str) => new DOMParser().parseFromString(String(str || '').replace(/<([a-z][\w:-]*)((?:\s+[^<>]*?)?)\s*\/>/gi, (m, tag, attrs) => (VOID_TAGS.test(tag) ? m : `<${tag}${attrs}></${tag}>`)), 'text/html');
   const container = await text('META-INF/container.xml');
-  const rf = container && xml(container).getElementsByTagName('rootfile')[0];
+  const rf = container && tags(xml(container), 'rootfile')[0];
   const opfPath = rf && rf.getAttribute('full-path');
   const opfText = opfPath && (await text(opfPath));
   if (!opfText) throw new Error('EPUB inválido');
   const opf = xml(opfText), base = dirname(opfPath), manifest = {};
-  for (const it of opf.getElementsByTagName('item')) manifest[it.getAttribute('id')] = { href: it.getAttribute('href'), type: it.getAttribute('media-type') || '' };
-  const spine = [...opf.getElementsByTagName('itemref')].filter((r) => r.getAttribute('linear') !== 'no')
-    .map((r) => manifest[r.getAttribute('idref')]).filter((m) => m && /html|xml/.test(m.type)).map((m) => resolve(base, m.href));
-  if (!spine.length) throw new Error('NO_PAGES');
-  const MIMES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+  for (const it of tags(opf, 'item')) manifest[it.getAttribute('id')] = { href: it.getAttribute('href'), type: it.getAttribute('media-type') || '', props: it.getAttribute('properties') || '' };
+  // `page` conta só as partes lineares: é o número que o celular salva e sincroniza
+  let page = -1;
+  const parts = tags(opf, 'itemref').map((r) => ({ m: manifest[r.getAttribute('idref')], linear: r.getAttribute('linear') !== 'no' }))
+    .filter((x) => x.m && /html|xml/.test(x.m.type))
+    .map((x) => { if (x.linear) page++; return { path: resolve(base, x.m.href), page: Math.max(0, page), title: '' }; });
+  if (!parts.length) throw new Error('NO_PAGES');
+  const indexOf = new Map(parts.map((x, i) => [x.path, i]));
+
+  // Sumário: nav (EPUB 3) ou ncx (EPUB 2)
+  const label = (path, title) => { const i = indexOf.get(path); if (i != null && !parts[i].title && title) parts[i].title = title.replace(/\s+/g, ' ').trim(); };
+  try {
+    const items = Object.values(manifest);
+    const nav = items.find((m) => /\bnav\b/.test(m.props)), ncx = items.find((m) => m.type === 'application/x-dtbncx+xml');
+    if (nav) {
+      const at = resolve(base, nav.href), doc = html(await text(at));
+      for (const a of (doc.querySelector('nav') || doc).querySelectorAll('a[href]')) label(resolve(dirname(at), a.getAttribute('href')), a.textContent);
+    }
+    if (ncx) {
+      const at = resolve(base, ncx.href);
+      for (const np of tags(xml((await text(at)) || '<x/>'), 'navPoint')) {
+        const tx = tags(np, 'text')[0], ct = tags(np, 'content')[0];
+        if (tx && ct) label(resolve(dirname(at), ct.getAttribute('src')), tx.textContent);
+      }
+    }
+  } catch { /* sem sumário: usa os títulos dos capítulos */ }
+
   return {
-    count: spine.length,
-    async render(i, el) {
-      const dir = dirname(spine[i]);
-      const doc = new DOMParser().parseFromString((await text(spine[i])) || '', 'text/html');
-      doc.querySelectorAll('script,style,link,meta,title,iframe,object,embed,form,input,button,audio,video,base,noscript').forEach((n) => n.remove());
+    parts,
+    // HTML limpo de um capítulo. Classes e ids saem: "hidden" ou "content" do livro se misturariam com os do app.
+    async section(i) {
+      const dir = dirname(parts[i].path);
+      const raw = await text(parts[i].path);
+      if (raw == null) return null;
+      const doc = html(raw);
+      doc.querySelectorAll('script,style,link,meta,title,iframe,object,embed,form,input,button,audio,video,base,noscript,source').forEach((n) => n.remove());
       for (const im of [...doc.querySelectorAll('svg image')]) {
         const h = im.getAttribute('href') || im.getAttribute('xlink:href'), svg = im.closest('svg');
         if (h && svg) { const img = doc.createElement('img'); img.setAttribute('src', h); svg.replaceWith(img); }
       }
-      for (const n of doc.querySelectorAll('*')) for (const a of [...n.attributes]) if (/^on/i.test(a.name) || a.name === 'style') n.removeAttribute(a.name);
+      for (const n of doc.querySelectorAll('*')) {
+        const id = n.getAttribute('id') || (n.nodeName === 'A' && n.getAttribute('name'));
+        for (const a of [...n.attributes]) if (/^on/i.test(a.name) || /^data-/i.test(a.name) || ['style', 'class', 'id', 'name', 'srcset', 'hidden', 'background'].includes(a.name)) n.removeAttribute(a.name);
+        if (id) n.setAttribute('data-anchor', id);
+      }
       for (const img of [...doc.querySelectorAll('img')]) {
-        const sv = img.getAttribute('src'), f = sv && !/^(data:|https?:)/i.test(sv) ? file(resolve(dir, sv)) : null;
-        if (!f) { img.remove(); continue; }
-        const ext = (sv.split('.').pop() || '').toLowerCase();
-        img.setAttribute('src', bytesToDataUrl(await f.async('uint8array'), MIMES[ext] || 'image/jpeg'));
-        img.removeAttribute('width'); img.removeAttribute('height');
+        const src = img.getAttribute('src');
+        img.removeAttribute('src'); img.removeAttribute('width'); img.removeAttribute('height');
+        const at = src && !/^(data:|https?:)/i.test(src) ? resolve(dir, src) : '';
+        if (at && file(at)) img.setAttribute('data-img', at); else img.remove();
       }
       for (const a of doc.querySelectorAll('a[href]')) {
         const h = a.getAttribute('href'); a.removeAttribute('href');
-        if (!/^(https?:|mailto:)/i.test(h)) { const idx = spine.indexOf(resolve(dir, h)); if (idx >= 0) a.setAttribute('data-spine', String(idx)); }
+        if (/^[a-z][\w+.-]*:/i.test(h)) continue; // link externo
+        const idx = h.startsWith('#') ? i : indexOf.get(resolve(dir, h));
+        if (idx == null) continue;
+        a.setAttribute('data-spine', String(idx));
+        let frag = h.split('#')[1] || ''; try { frag = decodeURIComponent(frag); } catch {}
+        if (frag) a.setAttribute('data-frag', frag);
       }
-      el.innerHTML = doc.body ? doc.body.innerHTML : '';
+      const head = doc.querySelector('h1,h2,h3');
+      if (!parts[i].title && head) parts[i].title = head.textContent.replace(/\s+/g, ' ').trim().slice(0, 90);
+      return doc.body ? doc.body.innerHTML : '';
+    },
+    async image(at) {
+      const ext = (at.split('.').pop() || '').toLowerCase();
+      return bytesToDataUrl(await file(at).async('uint8array'), EPUB_MIMES[ext] || 'image/jpeg');
     },
   };
+}
+
+const BOOK_SIZE = 'lectern.bookSize';
+async function renderBook() {
+  const p = comicCtx.page, book = p.epub, c = comicCtx.comics[p.idx];
+  const scroller = $('#content');
+  const saved = comicCtx.progress[String(c.id)];
+  scroller.innerHTML = `
+    <div class="crumb"><a data-back-comics>${esc(courseTitle(comicCtx.course))}</a>${I.chevR}<span>${esc(c.title || c.fileName)}</span></div>
+    <div class="book-bar"><button class="btn small" id="bPrev" title="${esc(t('book.prev'))}" aria-label="${esc(t('book.prev'))}">‹</button><select id="bToc" aria-label="${esc(t('book.toc'))}"></select><button class="btn small" id="bNext" title="${esc(t('book.next'))}" aria-label="${esc(t('book.next'))}">›</button>
+      <span class="muted" id="bPct"></span><button class="btn small" id="bSmaller" title="${esc(t('book.smaller'))}" aria-label="${esc(t('book.smaller'))}">A−</button><button class="btn small" id="bLarger" title="${esc(t('book.larger'))}" aria-label="${esc(t('book.larger'))}">A+</button></div>
+    <article id="cText" class="cr-text"></article>`;
+  $('[data-back-comics]').onclick = () => openComicList(comicCtx.course);
+  const box = $('#cText'), toc = $('#bToc'), bar = $('.book-bar', scroller);
+  const alive = () => box.isConnected;
+
+  let missing = 0;
+  for (let i = 0; i < book.parts.length; i++) {
+    const el = document.createElement('section');
+    let body = null;
+    try { body = await book.section(i); } catch {}
+    if (!alive()) return; // saiu do livro enquanto carregava
+    if (body == null) { missing++; el.innerHTML = `<p class="muted">${esc(t('book.missing'))}</p>`; } else el.innerHTML = body;
+    box.appendChild(el);
+    if (i % 15 === 14) await new Promise((r) => setTimeout(r)); // não trava a janela em livros longos
+  }
+  if (!alive()) return;
+  if (missing) toast(t('book.missingN', { n: missing }), 7000);
+  const secs = [...box.children];
+
+  // Imagens só perto da tela: um livro ilustrado inteiro na memória pesaria demais.
+  const io = new IntersectionObserver((list) => {
+    for (const x of list) {
+      if (!x.isIntersecting) continue;
+      io.unobserve(x.target);
+      book.image(x.target.dataset.img).then((u) => { x.target.src = u; }).catch(() => x.target.remove());
+    }
+  }, { root: scroller, rootMargin: '1500px' });
+  $$('img[data-img]', box).forEach((img) => io.observe(img));
+
+  // O sumário lista os capítulos com nome; sem nenhum, numera as partes.
+  const named = book.parts.map((x, i) => ({ i, title: x.title })).filter((x) => x.title);
+  const chapters = named.length ? named : book.parts.map((x, i) => ({ i, title: t('book.part', { n: i + 1 }) }));
+  if (chapters[0].i) chapters.unshift({ i: 0, title: t('book.start') });
+  toc.innerHTML = chapters.map((x) => `<option value="${x.i}">${esc(x.title)}</option>`).join('');
+
+  const topOf = (el) => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - bar.offsetHeight - 12;
+  const jump = (i, frag) => {
+    const anchor = frag && [...secs[i].querySelectorAll('[data-anchor]')].find((n) => n.dataset.anchor === frag);
+    scroller.scrollTop = Math.max(0, topOf(anchor || secs[i]));
+  };
+  const where = () => {
+    const y = scroller.scrollTop + 2;
+    let lo = 0, hi = secs.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (topOf(secs[mid]) <= y) lo = mid; else hi = mid - 1; }
+    return { i: lo, pos: Math.max(0, Math.min(1, (y - topOf(secs[lo])) / (secs[lo].offsetHeight || 1))) };
+  };
+  const chapterAt = (i) => { let k = 0; chapters.forEach((x, n) => { if (x.i <= i) k = n; }); return k; };
+  const show = () => {
+    const w = where(), max = scroller.scrollHeight - scroller.clientHeight;
+    toc.value = String(chapters[chapterAt(w.i)].i);
+    $('#bPct').textContent = t('book.pct', { p: max > 0 ? Math.round((scroller.scrollTop / max) * 100) : 100 });
+    return w;
+  };
+  box.style.fontSize = (Number(localStorage.getItem(BOOK_SIZE)) || 18) + 'px';
+  if (saved) {
+    const i = Math.max(0, book.parts.findIndex((x) => x.page >= saved.page));
+    scroller.scrollTop = Math.max(0, topOf(secs[i]) + (saved.pos || 0) * secs[i].offsetHeight);
+  } else scroller.scrollTop = 0;
+  show();
+
+  let timer = null;
+  const onScroll = () => {
+    if (!alive()) { scroller.removeEventListener('scroll', onScroll); io.disconnect(); return; }
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!alive()) return;
+      const w = show(), n = book.parts[w.i].page;
+      comicCtx.progress[String(c.id)] = { page: n, ...(w.pos ? { pos: w.pos } : {}), at: Date.now() };
+      api.setComicPage(comicCtx.course.id, c.id, n, w.pos).catch(() => {});
+    }, 400);
+  };
+  scroller.addEventListener('scroll', onScroll);
+  const step = (d) => { const k = chapterAt(where().i) + d; if (chapters[k]) jump(chapters[k].i); };
+  $('#bPrev').onclick = () => step(-1);
+  $('#bNext').onclick = () => step(1);
+  toc.onchange = () => { jump(Number(toc.value)); toc.blur(); };
+  box.onclick = (e) => { const a = e.target.closest && e.target.closest('a[data-spine]'); if (a) { e.preventDefault(); jump(Number(a.dataset.spine), a.dataset.frag); } };
+  const resize = (d) => {
+    const w = where(), size = Math.max(13, Math.min(28, (Number(localStorage.getItem(BOOK_SIZE)) || 18) + d));
+    localStorage.setItem(BOOK_SIZE, String(size));
+    box.style.fontSize = size + 'px';
+    if (d) scroller.scrollTop = topOf(secs[w.i]) + w.pos * secs[w.i].offsetHeight; // continua no mesmo trecho
+  };
+  $('#bSmaller').onclick = () => resize(-1);
+  $('#bLarger').onclick = () => resize(1);
 }

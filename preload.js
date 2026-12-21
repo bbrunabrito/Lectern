@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   submit: (kind, value) => call('submit', kind, value),
   logout: () => call('logout'),
   me: () => call('me'),
-  listCourses: () => call('listCourses'),
+  listCourses: (opts) => call('listCourses', opts),
   syncStatus: () => call('syncStatus'),
   syncSignIn: (email, password, create) => call('syncSignIn', email, password, !!create),
   syncSignOut: () => call('syncSignOut'),
