@@ -847,3 +847,21 @@ ok('design: tokens com contraste AA nos dois temas', () => {
     assert.ok(ratio(th['ds-brand-ink'], th['ds-brand']) >= 4.5, `${name}: texto sobre a marca`);
   }
 });
+
+ok('aviso de versão nova vem das releases do GitHub', async () => {
+  const { pickUpdate, checkUpdate, newer } = require('../src/update');
+  const tag = (v) => 'https://github.com/bbrunabrito/Lectern/releases/tag/' + v;
+  assert.equal(pickUpdate(tag('desktop-v1.3.10'), '1.3.1').name, '1.3.10');
+  assert.equal(pickUpdate(tag('desktop-v1.3.1'), '1.3.1'), null);
+  assert.equal(pickUpdate(tag('desktop-v1.3.0'), '1.3.1'), null);
+  assert.equal(pickUpdate(tag('mobile-v9.0.0'), '1.3.1'), null);
+  assert.equal(pickUpdate('https://evil.example/releases/tag/desktop-v9.0.0', '1.3.1'), null);
+  assert.equal(pickUpdate(null, '1.3.1'), null);
+  assert.ok(newer('2.0.0', '1.9.9') && !newer('1.9.9', '2.0.0'));
+  let asked = null;
+  const fake = async (u, o) => { asked = [u, o.redirect]; return { headers: { get: (h) => (h === 'location' ? tag('desktop-v1.3.1') : null) } }; };
+  const u = await checkUpdate('1.3.0', fake);
+  assert.equal(u.name, '1.3.1'); assert.equal(u.url, tag('desktop-v1.3.1'));
+  assert.deepEqual(asked, ['https://github.com/bbrunabrito/Lectern/releases/latest', 'manual']);
+  assert.equal(await checkUpdate('1.3.0', async () => { throw new Error('offline'); }), null);
+});

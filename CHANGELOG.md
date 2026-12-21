@@ -5,6 +5,9 @@ As notas de cada versão do celular também aparecem no aviso de atualização d
 
 ## Desktop (Windows)
 
+### 1.3.2 — 2026-12-21
+- O aviso de versão nova agora vem das releases do repositório [bbrunabrito/Lectern](https://github.com/bbrunabrito/Lectern/releases) no GitHub, no lugar do `version.json` do servidor do fork.
+
 ### 1.3.1 — 2026-12-21
 - **Escolher canais**: nova página para ligar ou desligar cada canal e escolher o tipo dele (Curso, Séries, Filmes, Livros, Notícias…), com filtros, busca e "Mostrar/Ocultar todos". O tipo Curso funciona em qualquer canal, mesmo sem índice.
 - Abas novas de **Séries**, **Filmes** e **Livros**.

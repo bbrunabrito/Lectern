@@ -322,7 +322,7 @@ Lectern speaks **English**, **Español** and **Português (Brasil)**.
 
 - **No telemetry.** Lectern talks to Telegram and Google directly from your computer.
 - **Optional Lectern account**: if you sign in to one, your progress, notes, history, channel choices, reading positions, favorites, your Telegram API ID/hash and phone number are synced through Firebase (Google Cloud), where only your account can read them. Videos, files and your Telegram session never leave your computer. Without signing in, nothing is synced.
-- **Update check**: on launch, Lectern reads a small `version.json` file to tell you when a new version exists.
+- **Update check**: on launch, Lectern asks GitHub which release of [bbrunabrito/Lectern](https://github.com/bbrunabrito/Lectern/releases) is the latest (one request, no data sent besides the request itself) and shows a notice when there's a newer one.
 - **Local storage**, in the app data folder:
   - Windows: `%APPDATA%\Lectern`
   - macOS: `~/Library/Application Support/Lectern`
